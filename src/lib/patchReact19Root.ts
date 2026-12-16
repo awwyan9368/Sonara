@@ -1,4 +1,5 @@
 'use client';
+/* eslint-disable @typescript-eslint/no-explicit-any -- temporary React 19 workaround, removed with the Phase 2 label layer */
 
 import * as ReactDOM from 'react-dom/client';
 

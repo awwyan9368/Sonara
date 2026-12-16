@@ -16,6 +16,7 @@ import { UserPreferences, MusicUniverseData } from '@/types';
 import { db, clearUserImportedData, saveSpotifyUniverseData } from '@/lib/storage/db';
 import { SpotifyAdapter } from '@/features/music/spotify/spotifyAdapter';
 import { ProviderAuthStatus } from '@/features/music/providers/musicProvider';
+import { toast, confirmAction } from '@/store/useSonaraStore';
 
 interface SettingsViewProps {
   preferences: UserPreferences;
@@ -49,12 +50,12 @@ export function SettingsView({
 
   const handleSaveClientId = () => {
     if (!clientIdInput.trim()) {
-      alert('Please enter a valid Spotify Client ID.');
+      toast.error('Enter your Spotify Client ID', 'Copy it from your app in the Spotify Developer Dashboard.');
       return;
     }
     adapter.setClientId(clientIdInput.trim());
     adapter.getStatus().then(setSpotifyStatus);
-    alert('Spotify Client ID saved to local configuration!');
+    toast.success('Client ID saved', 'Stored in this browser only.');
   };
 
   const handleConnectSpotify = async () => {
@@ -64,7 +65,7 @@ export function SettingsView({
         if (clientIdInput.trim()) {
           adapter.setClientId(clientIdInput.trim());
         } else {
-          alert('Please enter your Spotify Client ID first.');
+          toast.error('Enter your Spotify Client ID first', 'Copy it from your app in the Spotify Developer Dashboard.');
           setIsConnecting(false);
           return;
         }
@@ -74,7 +75,7 @@ export function SettingsView({
         window.location.href = redirectUrl;
       }
     } catch (e) {
-      alert(String(e));
+      toast.error('Could not start Spotify sign-in', e instanceof Error ? e.message : String(e));
       setIsConnecting(false);
     }
   };
@@ -88,21 +89,28 @@ export function SettingsView({
         if (onSyncUniverse) {
           onSyncUniverse(data);
         }
-        alert(
-          `Successfully synchronized ${data.artists.length} Spotify artists and ${data.tracks.length} planetary tracks across ${data.clusters.length} galaxies!`
+        toast.success(
+          'Universe synced from Spotify',
+          `${data.artists.length} artists, ${data.tracks.length} tracks, ${data.clusters.length} galaxies.`
         );
       } else {
-        alert('Spotify returned 0 top artists/tracks. Please ensure you have active listening activity on this Spotify account.');
+        toast.error('Spotify returned no artists', 'This account has no top artists or recent plays yet. Listen for a while, then sync again.');
       }
     } catch (e) {
-      alert('Spotify synchronization failed: ' + String(e));
+      toast.error('Spotify sync failed', e instanceof Error ? e.message : String(e));
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleDisconnectSpotify = async () => {
-    if (confirm('Disconnect Spotify and revert to Demo Universe?')) {
+    const ok = await confirmAction({
+      title: 'Disconnect Spotify?',
+      description: 'SONARA forgets your Spotify sign-in on this browser. Your mapped universe stays until you clear it.',
+      confirmLabel: 'Disconnect',
+      tone: 'danger',
+    });
+    if (ok) {
       await adapter.disconnect();
       setSpotifyStatus(await adapter.getStatus());
       window.location.reload();
@@ -118,9 +126,14 @@ export function SettingsView({
   };
 
   const handleClearLocalData = async () => {
-    if (confirm('Clear locally cached Spotify universe data? You can resync fresh data from Spotify at any time.')) {
+    const ok = await confirmAction({
+      title: 'Clear your universe?',
+      description: 'Deletes the artists, tracks and galaxies stored in this browser. Saved journeys stay. You can sync from Spotify again at any time.',
+      confirmLabel: 'Clear universe',
+      tone: 'danger',
+    });
+    if (ok) {
       await clearUserImportedData();
-      alert('Local universe data cleared.');
       window.location.reload();
     }
   };

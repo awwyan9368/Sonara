@@ -169,6 +169,13 @@ export interface UserPreferences {
   reducedMotion: boolean;
   explorationMode: '3d' | 'accessible_list';
   activeProvider: EntitySource;
+  /** Last camera pose in the universe, restored on the next visit. */
+  camera?: CameraPose;
+}
+
+export interface CameraPose {
+  position: [number, number, number];
+  target: [number, number, number];
 }
 
 export interface MusicUniverseData {

@@ -20,6 +20,8 @@ import {
   importDatabaseBackup,
   clearUserImportedData,
 } from '@/lib/storage/db';
+import { toast, confirmAction } from '@/store/useSonaraStore';
+import { reloadUniverseFromDb } from '@/features/app/useUniverseBootstrap';
 
 interface LibraryViewProps {
   onReplayJourney: (journey: Journey) => void;
@@ -55,7 +57,13 @@ export function LibraryView({ onReplayJourney, onSelectArtist }: LibraryViewProp
   }, []);
 
   const handleDeleteJourney = async (id: string) => {
-    if (confirm('Delete this saved cosmic journey?')) {
+    const ok = await confirmAction({
+      title: 'Delete this journey?',
+      description: 'It is removed from this browser and cannot be recovered.',
+      confirmLabel: 'Delete journey',
+      tone: 'danger',
+    });
+    if (ok) {
       await db.journeys.delete(id);
       loadData();
     }
@@ -86,6 +94,10 @@ export function LibraryView({ onReplayJourney, onSelectArtist }: LibraryViewProp
       setStatusMessage(res.message);
       if (res.success) {
         loadData();
+        await reloadUniverseFromDb();
+        toast.success('Backup imported', res.message);
+      } else {
+        toast.error('Import failed', res.message);
       }
     } catch {
       setStatusMessage('Failed to read import file.');
@@ -94,9 +106,16 @@ export function LibraryView({ onReplayJourney, onSelectArtist }: LibraryViewProp
   };
 
   const handleClearUserData = async () => {
-    if (confirm('Are you sure you want to clear your imported records? (Demo universe data will remain).')) {
+    const ok = await confirmAction({
+      title: 'Clear your universe data?',
+      description: 'Deletes all artists, tracks and galaxies stored in this browser. Saved journeys stay.',
+      confirmLabel: 'Clear data',
+      tone: 'danger',
+    });
+    if (ok) {
       await clearUserImportedData();
       loadData();
+      await reloadUniverseFromDb();
       setStatusMessage('User imported records cleared.');
       setTimeout(() => setStatusMessage(null), 3000);
     }

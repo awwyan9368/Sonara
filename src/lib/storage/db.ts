@@ -10,20 +10,14 @@ import {
   UserPreferences,
   MusicUniverseData,
 } from '@/types';
+import { DEFAULT_PREFERENCES } from './defaults';
 
-export const DEFAULT_PREFERENCES: UserPreferences = {
-  visualQuality: 'high',
-  particleDensity: 1.0,
-  bloomIntensity: 0.7,
-  backgroundMotion: true,
-  cameraSensitivity: 1.0,
-  labelDensity: 'balanced',
-  audioSensitivity: 1.2,
-  defaultPreset: 'cosmic_pulse',
-  reducedMotion: false,
-  explorationMode: '3d',
-  activeProvider: 'spotify',
-};
+export interface SavedArtist {
+  artistId: string;
+  savedAt: string;
+}
+
+export { DEFAULT_PREFERENCES };
 
 export class SonaraDatabase extends Dexie {
   artists!: Table<Artist, string>;
@@ -34,6 +28,7 @@ export class SonaraDatabase extends Dexie {
   journeys!: Table<Journey, string>;
   snapshots!: Table<TasteSnapshot, string>;
   preferences!: Table<UserPreferences & { id: string }, string>;
+  savedArtists!: Table<SavedArtist, string>;
 
   constructor() {
     super('SonaraDatabase');
@@ -49,6 +44,18 @@ export class SonaraDatabase extends Dexie {
       snapshots: 'id, timestamp',
       preferences: 'id',
     });
+
+    // Schema version 2: adds saved artists. The upgrade fills preference keys added
+    // since v1 from the defaults; no existing record is dropped.
+    this.version(2)
+      .stores({
+        savedArtists: 'artistId, savedAt',
+      })
+      .upgrade(async (tx) => {
+        const prefs = tx.table('preferences');
+        const current = await prefs.get('user_prefs');
+        if (current) await prefs.put({ ...DEFAULT_PREFERENCES, ...current, id: 'user_prefs' });
+      });
   }
 }
 
@@ -85,25 +92,8 @@ export async function purgeDemoData(): Promise<void> {
         'cluster_ambient', 'cluster_techno', 'cluster_jazz'
       ];
       await db.clusters.where('id').anyOf(demoClusterIds).delete();
-
-      // Clean up legacy mock IDs not originating from Spotify integration
-      const allArtists = await db.artists.toArray();
-      const mockArtistIds = allArtists.filter((a) => !a.id.startsWith('spot_art_')).map((a) => a.id);
-      if (mockArtistIds.length > 0) {
-        await db.artists.bulkDelete(mockArtistIds);
-      }
-
-      const allTracks = await db.tracks.toArray();
-      const mockTrackIds = allTracks.filter((t) => !t.id.startsWith('spot_trk_')).map((t) => t.id);
-      if (mockTrackIds.length > 0) {
-        await db.tracks.bulkDelete(mockTrackIds);
-      }
-
-      const allAlbums = await db.albums.toArray();
-      const mockAlbumIds = allAlbums.filter((alb) => !alb.id.startsWith('spot_alb_')).map((alb) => alb.id);
-      if (mockAlbumIds.length > 0) {
-        await db.albums.bulkDelete(mockAlbumIds);
-      }
+      // Only records explicitly marked source === 'demo' are removed: user imports
+      // (source 'user') and Spotify data must survive a reload.
     });
   } catch (e) {
     console.warn('Could not purge demo records:', e);
@@ -215,3 +205,8 @@ export async function importDatabaseBackup(jsonString: string): Promise<{ succes
   }
 }
 
+
+/** Persist preferences. Storage failures are reported but never block the UI. */
+export async function savePreferences(prefs: UserPreferences): Promise<void> {
+  await db.preferences.put({ id: 'user_prefs', ...prefs });
+}

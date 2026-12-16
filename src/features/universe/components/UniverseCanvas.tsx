@@ -1,10 +1,11 @@
 'use client';
 
 import '@/lib/patchReact19Root';
+
 import React, { useState, useEffect, Suspense } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
-import { Artist, TasteCluster, Relationship, Track, UserPreferences } from '@/types';
+import { Artist, TasteCluster, Relationship, Track, UserPreferences, CameraPose } from '@/types';
 import { Starfield } from '../scene/Starfield';
 import { MasterSpiralGalaxy } from '../scene/MasterSpiralGalaxy';
 import { ClusterNebulae } from '../scene/ClusterNebulae';
@@ -16,6 +17,8 @@ import { CameraController } from '../camera/CameraController';
 import { UniverseFallback } from './UniverseFallback';
 
 interface UniverseCanvasProps {
+  /** False while another tab is shown: the scene stays mounted but stops rendering. */
+  active?: boolean;
   artists: Artist[];
   clusters: TasteCluster[];
   relationships: Relationship[];
@@ -29,9 +32,11 @@ interface UniverseCanvasProps {
   onSelectArtist: (artist: Artist) => void;
   onSelectCluster: (clusterId: string) => void;
   onSelectTrack: (track: Track) => void;
+  onCameraPoseSettled?: (pose: CameraPose) => void;
 }
 
 export function UniverseCanvas({
+  active = true,
   artists,
   clusters,
   relationships,
@@ -45,6 +50,7 @@ export function UniverseCanvas({
   onSelectArtist,
   onSelectCluster,
   onSelectTrack,
+  onCameraPoseSettled,
 }: UniverseCanvasProps) {
   const [hasWebGL, setHasWebGL] = useState<boolean | null>(null);
 
@@ -142,7 +148,8 @@ export function UniverseCanvas({
   return (
     <div className="relative w-full h-full bg-[#05060A] overflow-hidden select-none">
       <Canvas
-        camera={{ position: [0, 85, 145], fov: 48, near: 0.1, far: 1200 }}
+        frameloop={active ? 'always' : 'never'}
+        camera={{ position: preferences.camera?.position ?? [0, 85, 145], fov: 48, near: 0.1, far: 1200 }}
         gl={{
           antialias: preferences.visualQuality !== 'performance',
           alpha: false,
@@ -218,6 +225,8 @@ export function UniverseCanvas({
             resetTrigger={resetCameraTrigger}
             sensitivity={preferences.cameraSensitivity}
             reducedMotion={preferences.reducedMotion}
+            initialTarget={preferences.camera?.target}
+            onPoseSettled={onCameraPoseSettled}
           />
         </Suspense>
       </Canvas>
