@@ -3,21 +3,22 @@
 @tailwind utilities;
 
 :root {
+  /* Colour tokens as RGB channels so Tailwind opacity modifiers (bg-surface/90) work. */
   /* Field */
-  --background: #05060a;
-  --surface: #0b0d14;
-  --surface-raised: #111521;
+  --background: 5 6 10;
+  --surface: 11 13 20;
+  --surface-raised: 17 21 33;
 
   /* Ink */
-  --text-primary: #f3f4f8;
-  --text-secondary: #a0a6b5;
-  --text-muted: #6c7385;
+  --text-primary: 243 244 248;
+  --text-secondary: 160 166 181;
+  --text-muted: 108 115 133;
 
   /* Accents: used sparingly, never as glows on every element */
-  --accent-violet: #8c6cff;
-  --accent-cyan: #64dfff;
-  --accent-amber: #e8bc83;
-  --danger: #e5484d;
+  --accent-violet: 140 108 255;
+  --accent-cyan: 100 223 255;
+  --accent-amber: 232 188 131;
+  --danger: 229 72 77;
 
   /* Rules */
   --border-subtle: rgba(255, 255, 255, 0.09);
@@ -39,8 +40,8 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--background);
-  color: var(--text-primary);
+  background-color: rgb(var(--background));
+  color: rgb(var(--text-primary));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
@@ -48,17 +49,17 @@ body {
 }
 
 ::selection {
-  background: rgba(140, 108, 255, 0.4);
-  color: var(--text-primary);
+  background: rgb(var(--accent-violet) / 0.4);
+  color: rgb(var(--text-primary));
 }
 
 input,
 textarea {
-  caret-color: var(--accent-cyan);
+  caret-color: rgb(var(--accent-cyan));
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent-cyan);
+  outline: 2px solid rgb(var(--accent-cyan));
   outline-offset: 2px;
 }
 

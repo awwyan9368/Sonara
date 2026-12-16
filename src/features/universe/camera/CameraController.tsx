@@ -6,42 +6,51 @@ import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { CameraPose } from '@/types';
-
-const HOME_POSITION = new THREE.Vector3(0, 85, 145);
-const HOME_TARGET = new THREE.Vector3(0, 0, 0);
+import type { CameraShot } from './cameraTargets';
 
 interface CameraControllerProps {
-  targetPosition: [number, number, number] | null;
-  targetLookAt: [number, number, number] | null;
+  /** Where the camera should travel. A new object starts a new flight. */
+  shot: CameraShot | null;
+  home: CameraShot;
   resetTrigger?: number;
+  /** Incremented to stop an in-flight camera move where it is. */
+  cancelTrigger?: number;
   sensitivity?: number;
   reducedMotion?: boolean;
+  maxDistance: number;
   /** Orbit target restored from the last visit (the position is set on the Canvas camera). */
   initialTarget?: [number, number, number];
   /** Called once the camera has come to rest after a move, debounced. */
   onPoseSettled?: (pose: CameraPose) => void;
 }
 
+/**
+ * Orbit controls plus eased camera flights. A flight is an exponential approach on
+ * both the camera position and the orbit target (fast start, gentle arrival), which
+ * stays smooth if a new destination arrives mid-flight. Any user drag cancels it.
+ */
 export function CameraController({
-  targetPosition,
-  targetLookAt,
+  shot,
+  home,
   resetTrigger,
+  cancelTrigger,
   sensitivity = 1.0,
   reducedMotion = false,
+  maxDistance,
   initialTarget,
   onPoseSettled,
 }: CameraControllerProps) {
-  const { camera } = useThree();
+  const camera = useThree((s) => s.camera);
+  const invalidate = useThree((s) => s.invalidate);
   const controlsRef = useRef<OrbitControlsImpl>(null);
 
-  const desiredPos = useRef(HOME_POSITION.clone());
-  const desiredLookAt = useRef(HOME_TARGET.clone());
-  const isTransitioning = useRef(false);
+  const desiredPos = useRef(new THREE.Vector3(...home.position));
+  const desiredTarget = useRef(new THREE.Vector3(...home.target));
+  const flying = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPoseSettledRef = useRef(onPoseSettled);
   onPoseSettledRef.current = onPoseSettled;
 
-  // Restore the saved orbit target once controls exist.
   useEffect(() => {
     if (initialTarget && controlsRef.current) {
       controlsRef.current.target.set(...initialTarget);
@@ -51,21 +60,26 @@ export function CameraController({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (targetPosition) {
-      desiredPos.current.set(...targetPosition);
-      if (targetLookAt) desiredLookAt.current.set(...targetLookAt);
-      isTransitioning.current = true;
-    }
-  }, [targetPosition, targetLookAt]);
+  const flyTo = (s: CameraShot) => {
+    desiredPos.current.set(...s.position);
+    desiredTarget.current.set(...s.target);
+    flying.current = true;
+    invalidate();
+  };
 
   useEffect(() => {
-    if (resetTrigger !== undefined && resetTrigger > 0) {
-      desiredPos.current.copy(HOME_POSITION);
-      desiredLookAt.current.copy(HOME_TARGET);
-      isTransitioning.current = true;
-    }
+    if (shot) flyTo(shot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shot]);
+
+  useEffect(() => {
+    if (resetTrigger) flyTo(home);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetTrigger]);
+
+  useEffect(() => {
+    if (cancelTrigger) flying.current = false;
+  }, [cancelTrigger]);
 
   const scheduleSave = () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -89,26 +103,21 @@ export function CameraController({
   useFrame((_, delta) => {
     const controls = controlsRef.current;
     if (!controls) return;
-
-    if (isTransitioning.current) {
-      const t = reducedMotion ? 1.0 : Math.min(1.0, delta * 4.5);
-      camera.position.lerp(desiredPos.current, t);
-      controls.target.lerp(desiredLookAt.current, t);
-      camera.lookAt(controls.target);
-
-      if (
-        camera.position.distanceTo(desiredPos.current) < 0.05 &&
-        controls.target.distanceTo(desiredLookAt.current) < 0.05
-      ) {
+    if (flying.current) {
+      // Frame-rate independent exponential approach; reduced motion jumps directly.
+      const k = reducedMotion ? 1 : 1 - Math.exp(-delta * 3.2);
+      camera.position.lerp(desiredPos.current, k);
+      controls.target.lerp(desiredTarget.current, k);
+      const done =
+        camera.position.distanceTo(desiredPos.current) < 0.02 && controls.target.distanceTo(desiredTarget.current) < 0.02;
+      if (done) {
         camera.position.copy(desiredPos.current);
-        controls.target.copy(desiredLookAt.current);
-        controls.update();
-        isTransitioning.current = false;
+        controls.target.copy(desiredTarget.current);
+        flying.current = false;
         scheduleSave();
       }
-    } else {
-      controls.update();
     }
+    controls.update();
   });
 
   return (
@@ -116,15 +125,14 @@ export function CameraController({
       ref={controlsRef}
       enableDamping
       dampingFactor={0.08}
-      rotateSpeed={0.6 * sensitivity}
+      rotateSpeed={0.55 * sensitivity}
       zoomSpeed={0.8 * sensitivity}
       panSpeed={0.7 * sensitivity}
-      minDistance={1.2}
-      maxDistance={350}
+      minDistance={1.4}
+      maxDistance={maxDistance}
       makeDefault
       onStart={() => {
-        // A user drag cancels any in-flight camera travel.
-        isTransitioning.current = false;
+        flying.current = false;
       }}
       onEnd={scheduleSave}
     />

@@ -10,18 +10,18 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "var(--background)",
-        surface: "var(--surface)",
-        "surface-raised": "var(--surface-raised)",
-        "text-primary": "var(--text-primary)",
-        "text-secondary": "var(--text-secondary)",
-        "text-muted": "var(--text-muted)",
-        "accent-violet": "var(--accent-violet)",
-        "accent-cyan": "var(--accent-cyan)",
-        "accent-amber": "var(--accent-amber)",
+        background: "rgb(var(--background) / <alpha-value>)",
+        surface: "rgb(var(--surface) / <alpha-value>)",
+        "surface-raised": "rgb(var(--surface-raised) / <alpha-value>)",
+        "text-primary": "rgb(var(--text-primary) / <alpha-value>)",
+        "text-secondary": "rgb(var(--text-secondary) / <alpha-value>)",
+        "text-muted": "rgb(var(--text-muted) / <alpha-value>)",
+        "accent-violet": "rgb(var(--accent-violet) / <alpha-value>)",
+        "accent-cyan": "rgb(var(--accent-cyan) / <alpha-value>)",
+        "accent-amber": "rgb(var(--accent-amber) / <alpha-value>)",
         "border-subtle": "var(--border-subtle)",
         "border-strong": "var(--border-strong)",
-        danger: "var(--danger)",
+        danger: "rgb(var(--danger) / <alpha-value>)",
       },
       fontFamily: {
         sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],

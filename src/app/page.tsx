@@ -2,7 +2,8 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { RotateCcw, Route, Sparkles } from 'lucide-react';
+import { ArrowLeft, Maximize2, Route } from 'lucide-react';
+import { AnimatePresence } from 'framer-motion';
 import { NavRail } from '@/components/navigation/NavRail';
 import { GlobalSearch } from '@/components/controls/GlobalSearch';
 import { ArtistDetailPanel } from '@/components/panels/ArtistDetailPanel';
@@ -53,6 +54,8 @@ export default function SonaraMainPage() {
   const replayJourney = useSonaraStore((s) => s.replayJourney);
   const resetCameraNonce = useSonaraStore((s) => s.resetCameraNonce);
   const resetCamera = useSonaraStore((s) => s.resetCamera);
+  const goBack = useSonaraStore((s) => s.goBack);
+  const historyLength = useSonaraStore((s) => s.history.length);
   const setUniverse = useSonaraStore((s) => s.setUniverse);
   const setSpotifyConnected = useSonaraStore((s) => s.setSpotifyConnected);
 
@@ -104,21 +107,15 @@ export default function SonaraMainPage() {
     <div className="relative flex h-[100dvh] w-screen overflow-hidden bg-background">
       <NavRail
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          if (tab === 'journey') {
-            openJourney();
-          } else {
-            setActiveTab(tab);
-          }
-        }}
+        onTabChange={setActiveTab}
         isSpotifyConnected={spotifyConnected}
       />
 
-      <main className="relative h-full flex-1 overflow-hidden pl-16 md:pl-20">
+      <main className="relative h-full flex-1 overflow-hidden pb-16 md:pb-0 md:pl-20">
         {/* SoundGalaxy stays mounted so the WebGL scene, its textures and the camera
             survive tab switches; it only stops rendering while hidden. */}
         <div
-          className={`absolute inset-0 pl-16 md:pl-20 ${exploreActive ? '' : 'invisible pointer-events-none'}`}
+          className={`absolute inset-0 md:pl-20 ${exploreActive ? '' : 'invisible pointer-events-none'}`}
           aria-hidden={!exploreActive}
           inert={!exploreActive}
         >
@@ -127,6 +124,7 @@ export default function SonaraMainPage() {
             {universeLoaded && (
             <UniverseCanvas
               active={exploreActive}
+              sidePanelOpen={!!selectedArtist || !!selectedTrack || journeyPanelOpen}
               artists={artists}
               clusters={clusters}
               relationships={relationships}
@@ -150,46 +148,42 @@ export default function SonaraMainPage() {
 
             {showEmptyState && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-6">
-                <div className="pointer-events-auto w-full max-w-md space-y-5 rounded-2xl border border-border-subtle bg-surface/90 p-8 text-center shadow-2xl backdrop-blur-xl">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#1DB954]/40 bg-[#1DB954]/15">
-                    <Sparkles className="h-7 w-7 text-[#1DB954]" />
-                  </div>
-                  <div>
-                    <h2 className="text-xl font-extrabold tracking-tight text-text-primary">
-                      {spotifyConnected ? 'Your SoundGalaxy is ready to map' : 'Generate your SoundGalaxy'}
-                    </h2>
-                    <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-                      {spotifyConnected
-                        ? 'Your Spotify account is connected. Sync your listening history to build your galaxies, stars and planets.'
-                        : 'Connect your Spotify account in Settings to build your universe from your listening history.'}
-                    </p>
-                  </div>
+                <div className="pointer-events-auto w-full max-w-[420px] text-center">
+                  <h1 className="font-display text-[34px] leading-[1.1] text-text-primary [text-wrap:balance] md:text-[40px]">
+                    {spotifyConnected ? 'Your universe is ready to map' : 'Your music, as a universe'}
+                  </h1>
+                  <p className="mx-auto mt-4 max-w-[36ch] text-[15px] leading-relaxed text-text-secondary">
+                    {spotifyConnected
+                      ? 'Spotify is connected. Sync your top artists and tracks to chart your galaxies, stars and planets.'
+                      : 'SONARA charts your Spotify library: each taste becomes a galaxy, each artist a star, each track a planet.'}
+                  </p>
                   {spotifyConnected ? (
                     <button
                       type="button"
                       onClick={handleSync}
                       disabled={isSyncing}
-                      className="w-full cursor-pointer rounded-xl bg-[#1DB954] px-4 py-3 text-xs font-bold uppercase tracking-wider text-black transition-all hover:bg-[#1ed760] disabled:opacity-50"
+                      className="mt-7 h-11 rounded-lg bg-text-primary px-6 text-[14px] font-medium text-background transition-[background-color,transform] hover:bg-white active:scale-[0.98] disabled:opacity-60"
                     >
-                      {isSyncing ? 'Syncing your Spotify universe…' : 'Sync Spotify library now'}
+                      {isSyncing ? 'Charting your universe…' : 'Sync from Spotify'}
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setActiveTab('settings')}
-                      className="w-full cursor-pointer rounded-xl bg-[#1DB954] px-4 py-3 text-xs font-bold uppercase tracking-wider text-black transition-all hover:bg-[#1ed760]"
+                      className="mt-7 h-11 rounded-lg bg-text-primary px-6 text-[14px] font-medium text-background transition-[background-color,transform] hover:bg-white active:scale-[0.98]"
                     >
-                      Connect Spotify in Settings
+                      Connect Spotify
                     </button>
                   )}
+                  <p className="mt-4 text-[12px] text-text-muted">Your data stays in this browser.</p>
                 </div>
               </div>
             )}
 
-            <CosmicLegend />
+            {artists.length > 0 && <CosmicLegend />}
 
-            <div className="pointer-events-none absolute left-5 right-5 top-5 z-30 flex items-center justify-between">
-              <div className="pointer-events-auto">
+            <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex items-center justify-between gap-2 md:inset-x-4 md:top-4">
+              <div className="pointer-events-auto flex items-center gap-2">
                 <GlobalSearch
                   artists={artists}
                   tracks={tracks}
@@ -199,36 +193,50 @@ export default function SonaraMainPage() {
                   onSelectTrack={onSelectTrack}
                   onSelectCluster={(id) => selectCluster(id)}
                 />
+                {historyLength > 0 && (
+                  <button
+                    type="button"
+                    onClick={goBack}
+                    className="flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface/80 px-2.5 text-[13px] text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+                    aria-label="Back to the previous view"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span className="hidden sm:inline">Back</span>
+                  </button>
+                )}
               </div>
-              <div className="pointer-events-auto flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => (journeyPanelOpen ? closeJourney() : openJourney())}
-                  className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-xs backdrop-blur-md transition-all ${
-                    journeyPanelOpen
-                      ? 'border-accent-cyan bg-accent-cyan/20 text-accent-cyan'
-                      : 'border-border-subtle bg-surface/75 text-text-secondary hover:border-text-secondary/50 hover:text-text-primary'
-                  }`}
-                  aria-pressed={journeyPanelOpen}
-                  aria-label="Toggle Cosmic Journey planner"
-                >
-                  <Route className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Cosmic Journey</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={resetCamera}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border-subtle bg-surface/75 px-3 py-1.5 font-mono text-xs text-text-secondary backdrop-blur-md transition-all hover:border-accent-cyan hover:text-text-primary"
-                  title="Reset the camera to the whole universe"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Recenter</span>
-                </button>
-              </div>
+              {artists.length > 0 && (
+                <div className="pointer-events-auto flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => (journeyPanelOpen ? closeJourney() : openJourney())}
+                    className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] transition-colors ${
+                      journeyPanelOpen
+                        ? 'border-accent-amber/50 bg-accent-amber/10 text-accent-amber'
+                        : 'border-border-subtle bg-surface/80 text-text-secondary hover:border-border-strong hover:text-text-primary'
+                    }`}
+                    aria-pressed={journeyPanelOpen}
+                  >
+                    <Route className="h-4 w-4" />
+                    <span className="hidden sm:inline">Journey</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetCamera}
+                    className="flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface/80 px-3 text-[13px] text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+                    title="Show the whole universe"
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                    <span className="hidden sm:inline">Overview</span>
+                  </button>
+                </div>
+              )}
             </div>
 
+            <AnimatePresence>
             {selectedArtist && !journeyPanelOpen && (
               <ArtistDetailPanel
+                key={`artist-${selectedArtist.id}`}
                 artist={selectedArtist}
                 tracks={tracks}
                 relationships={relationships}
@@ -243,6 +251,7 @@ export default function SonaraMainPage() {
 
             {selectedTrack && !selectedArtist && !journeyPanelOpen && (
               <TrackDetailPanel
+                key={`track-${selectedTrack.id}`}
                 track={selectedTrack}
                 artist={artists.find((a) => selectedTrack.artistIds.includes(a.id)) || null}
                 album={albums.find((alb) => alb.id === selectedTrack.albumId) || null}
@@ -254,6 +263,7 @@ export default function SonaraMainPage() {
 
             {journeyPanelOpen && (
               <CosmicJourneyPanel
+                key="journey"
                 artists={artists}
                 relationships={relationships}
                 initialStartArtist={journeyStartArtist}
@@ -262,6 +272,7 @@ export default function SonaraMainPage() {
                 onUpdateJourneyPath={setActiveJourneyPath}
               />
             )}
+            </AnimatePresence>
           </div>
         </div>
 

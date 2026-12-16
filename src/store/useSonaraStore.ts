@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import type { MusicUniverseData, UserPreferences, Journey } from '@/types';
 import { DEFAULT_PREFERENCES } from '@/lib/storage/defaults';
+import { applyUniverseLayout } from '@/features/universe/layout/universeLayout';
 
 export type ActiveTab = 'explore' | 'tastedna' | 'synesthesia' | 'library' | 'settings';
 
@@ -45,6 +46,8 @@ interface SonaraState {
   journeyStartArtistId: string | null;
   activeJourneyPath: string[];
   resetCameraNonce: number;
+  /** Previous selections, most recent last, for the Back control. */
+  history: SelectionSnapshot[];
 
   // Feedback
   toasts: ToastMessage[];
@@ -64,12 +67,35 @@ interface SonaraState {
   setActiveJourneyPath: (path: string[]) => void;
   replayJourney: (journey: Journey) => void;
   resetCamera: () => void;
+  goBack: () => void;
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: number) => void;
   setConfirmRequest: (req: ConfirmRequest | null) => void;
 }
 
 let toastSeq = 0;
+
+export interface SelectionSnapshot {
+  artistId: string | null;
+  clusterId: string | null;
+  trackId: string | null;
+}
+
+const snapshotOf = (s: { selectedArtistId: string | null; selectedClusterId: string | null; selectedTrackId: string | null }): SelectionSnapshot => ({
+  artistId: s.selectedArtistId,
+  clusterId: s.selectedClusterId,
+  trackId: s.selectedTrackId,
+});
+
+const sameSnapshot = (a: SelectionSnapshot, b: SelectionSnapshot) =>
+  a.artistId === b.artistId && a.clusterId === b.clusterId && a.trackId === b.trackId;
+
+/** Pushes the current selection onto history if the next one differs. */
+function withHistory(state: SonaraState, next: SelectionSnapshot): SelectionSnapshot[] {
+  const current = snapshotOf(state);
+  if (sameSnapshot(current, next)) return state.history;
+  return [...state.history, current].slice(-30);
+}
 
 export const useSonaraStore = create<SonaraState>((set, get) => ({
   universe: EMPTY_UNIVERSE,
@@ -85,34 +111,81 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
   journeyStartArtistId: null,
   activeJourneyPath: [],
   resetCameraNonce: 0,
+  history: [],
 
   toasts: [],
   confirmRequest: null,
 
-  setUniverse: (data) => set({ universe: data }),
+  // Positions are always derived here from the graph, never trusted from storage.
+  setUniverse: (data) => set({ universe: applyUniverseLayout(data) }),
   markUniverseLoaded: () => set({ universeLoaded: true }),
   setPreferences: (prefs) => set({ preferences: prefs }),
   setSpotifyConnected: (connected) => set({ spotifyConnected: connected }),
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   selectArtist: (artistId) => {
-    const artist = artistId ? get().universe.artists.find((a) => a.id === artistId) : null;
+    const state = get();
+    const artist = artistId ? state.universe.artists.find((a) => a.id === artistId) : null;
+    const next = {
+      artistId: artist?.id ?? null,
+      clusterId: artist?.clusterId ?? state.selectedClusterId,
+      trackId: null,
+    };
     set({
-      selectedArtistId: artist?.id ?? null,
+      history: withHistory(state, next),
+      selectedArtistId: next.artistId,
       selectedTrackId: null,
-      selectedClusterId: artist?.clusterId ?? get().selectedClusterId,
+      selectedClusterId: next.clusterId,
       activeTab: 'explore',
     });
   },
-  selectCluster: (clusterId) =>
-    set({ selectedClusterId: clusterId, selectedArtistId: null, selectedTrackId: null, activeTab: 'explore' }),
-  selectTrack: (trackId) => {
-    const track = trackId ? get().universe.tracks.find((t) => t.id === trackId) : null;
+  selectCluster: (clusterId) => {
+    const state = get();
+    const next = { artistId: null, clusterId, trackId: null };
     set({
-      selectedTrackId: track?.id ?? null,
+      history: withHistory(state, next),
+      selectedClusterId: clusterId,
       selectedArtistId: null,
-      selectedClusterId: track?.parentClusterId ?? get().selectedClusterId,
+      selectedTrackId: null,
       activeTab: 'explore',
+    });
+  },
+  selectTrack: (trackId) => {
+    const state = get();
+    const track = trackId ? state.universe.tracks.find((t) => t.id === trackId) : null;
+    const next = {
+      artistId: null,
+      clusterId: track?.parentClusterId ?? state.selectedClusterId,
+      trackId: track?.id ?? null,
+    };
+    set({
+      history: withHistory(state, next),
+      selectedTrackId: next.trackId,
+      selectedArtistId: null,
+      selectedClusterId: next.clusterId,
+      activeTab: 'explore',
+    });
+  },
+  goBack: () => {
+    const { history } = get();
+    if (history.length === 0) return;
+    const prev = history[history.length - 1];
+    if (!prev.artistId && !prev.clusterId && !prev.trackId) {
+      // Back to the overview: fly home.
+      set((s) => ({
+        history: history.slice(0, -1),
+        selectedArtistId: null,
+        selectedClusterId: null,
+        selectedTrackId: null,
+        resetCameraNonce: s.resetCameraNonce + 1,
+      }));
+      return;
+    }
+    set({
+      history: history.slice(0, -1),
+      selectedArtistId: prev.artistId,
+      selectedClusterId: prev.clusterId,
+      selectedTrackId: prev.trackId,
     });
   },
 
@@ -138,6 +211,7 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
       selectedClusterId: null,
       selectedTrackId: null,
       activeJourneyPath: [],
+      history: [],
       resetCameraNonce: s.resetCameraNonce + 1,
     })),
 

@@ -90,7 +90,7 @@ export function CosmicJourneyPanel({
 
   return (
     <div
-      className="fixed top-4 left-20 md:left-24 bottom-4 w-88 md:w-96 bg-surface/90 backdrop-blur-xl border border-border-subtle rounded-2xl p-5 shadow-2xl z-40 flex flex-col overflow-hidden animate-in slide-in-from-left duration-300"
+      className="fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+4.25rem)] z-40 flex max-h-[62dvh] flex-col overflow-hidden rounded-2xl border border-border-subtle bg-surface/[0.96] p-5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.9)] md:inset-x-auto md:bottom-4 md:right-4 md:top-[4.5rem] md:max-h-none md:w-[360px]"
       aria-label="Cosmic Journey Navigation"
     >
       {/* Header */}

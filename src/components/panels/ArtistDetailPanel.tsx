@@ -1,11 +1,16 @@
 'use client';
 
-import React from 'react';
-import { X, Sparkles, Route, Music, ArrowRight, Disc } from 'lucide-react';
-import { Artist, Track, Relationship, TasteCluster } from '@/types';
+import React, { useEffect, useState } from 'react';
+import { Route, Bookmark, BookmarkCheck, ExternalLink } from 'lucide-react';
+import type { Artist, Track, Relationship, TasteCluster } from '@/types';
+import { db } from '@/lib/storage/db';
+import { toast } from '@/store/useSonaraStore';
+import { describeProminence, formatDuration, relationshipLabel, safeSpotifyUrl } from '@/lib/utilities/format';
+import { paletteFor } from '@/features/universe/scene/PlanetSystem';
+import { Plate, PlateSection } from './Plate';
 
 interface ArtistDetailPanelProps {
-  artist: Artist | null;
+  artist: Artist;
   tracks: Track[];
   relationships: Relationship[];
   allArtists: Artist[];
@@ -27,181 +32,191 @@ export function ArtistDetailPanel({
   onSelectTrack,
   onStartJourney,
 }: ArtistDetailPanelProps) {
-  if (!artist) return null;
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    db.savedArtists
+      .get(artist.id)
+      .then((r) => live && setSaved(!!r))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [artist.id]);
+
+  const toggleSaved = async () => {
+    try {
+      if (saved) {
+        await db.savedArtists.delete(artist.id);
+        setSaved(false);
+        toast.info(`${artist.name} removed from your saved artists`);
+      } else {
+        await db.savedArtists.put({ artistId: artist.id, savedAt: new Date().toISOString() });
+        setSaved(true);
+        toast.success(`${artist.name} saved`, 'Find it in your Library.');
+      }
+    } catch {
+      toast.error('Could not update saved artists', 'Browser storage is unavailable.');
+    }
+  };
 
   const cluster = clusters.find((c) => c.id === artist.clusterId);
-  const artistTracks = tracks.filter((t) => (t.artistIds || []).includes(artist.id));
-
-  // Find relationships involving this artist
-  const artistMap = new Map(allArtists.map((a) => [a.id, a]));
+  const artistTracks = tracks.filter((t) => t.artistIds[0] === artist.id);
+  const byId = new Map(allArtists.map((a) => [a.id, a]));
   const connections = relationships
     .filter((r) => r.sourceId === artist.id || r.targetId === artist.id)
-    .map((r) => {
-      const otherId = r.sourceId === artist.id ? r.targetId : r.sourceId;
-      return {
-        otherArtist: artistMap.get(otherId),
-        relationship: r,
-      };
-    })
-    .filter((c) => c.otherArtist !== undefined);
+    .map((r) => ({ rel: r, other: byId.get(r.sourceId === artist.id ? r.targetId : r.sourceId) }))
+    .filter((c): c is { rel: Relationship; other: Artist } => !!c.other)
+    .sort((a, b) => b.rel.score - a.rel.score);
+  const prominence = describeProminence(artist);
+  const spotifyUrl = safeSpotifyUrl(artist.externalUrls?.spotify);
 
   return (
-    <aside
-      className="fixed top-4 right-4 bottom-4 w-80 md:w-96 bg-surface/90 backdrop-blur-xl border border-border-subtle rounded-2xl p-5 shadow-2xl z-40 flex flex-col overflow-hidden animate-in slide-in-from-right duration-300"
-      aria-label="Artist Detail Panel"
-    >
-      {/* Header */}
-      <div className="flex items-start justify-between pb-4 border-b border-border-subtle">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="w-2 h-2 rounded-full bg-accent-cyan shadow-[0_0_8px_#64DFFF]" />
-            <span className="text-[10px] font-mono uppercase tracking-widest text-text-muted">
-              Stellar Node
-            </span>
-          </div>
-          <h2 className="text-xl font-bold tracking-tight text-text-primary">{artist.name}</h2>
+    <Plate
+      label="Artist details"
+      onClose={onClose}
+      header={
+        <>
+          <h2 className="font-display text-[26px] leading-[1.1] text-text-primary [text-wrap:balance]">{artist.name}</h2>
           {cluster && (
-            <p className="text-xs text-text-secondary mt-0.5 flex items-center gap-1.5">
-              <span
-                className="w-2 h-2 rounded-full inline-block"
-                style={{ backgroundColor: cluster.color }}
-              />
+            <p className="mt-1.5 flex items-center gap-2 text-[13px] text-text-secondary">
+              <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: cluster.color }} />
               {cluster.label}
             </p>
           )}
+        </>
+      }
+      footer={
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => onStartJourney(artist)}
+            disabled={connections.length === 0}
+            title={connections.length === 0 ? 'This artist has no known connections to travel along' : undefined}
+            className="flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-text-primary text-[13px] font-medium text-background transition-[background-color,transform] hover:bg-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Route className="h-4 w-4" />
+            Start a journey
+          </button>
+          <button
+            type="button"
+            onClick={toggleSaved}
+            aria-pressed={saved}
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-border-subtle text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary active:scale-[0.96]"
+            aria-label={saved ? `Remove ${artist.name} from saved artists` : `Save ${artist.name}`}
+          >
+            {saved ? <BookmarkCheck className="h-4 w-4 text-accent-amber" /> : <Bookmark className="h-4 w-4" />}
+          </button>
+          {spotifyUrl && (
+            <a
+              href={spotifyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-10 w-10 items-center justify-center rounded-lg border border-border-subtle text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+              aria-label={`Open ${artist.name} in Spotify`}
+            >
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors"
-          aria-label="Close panel"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Content scroll area */}
-      <div className="flex-1 overflow-y-auto py-4 space-y-6 pr-1">
-        {/* Prominence & Stats */}
-        <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-surface-raised border border-border-subtle">
-          <div>
-            <span className="text-[10px] font-mono uppercase text-text-muted">Prominence</span>
-            <p className="text-lg font-bold font-mono text-accent-cyan">{artist.prominence}%</p>
-          </div>
-          <div>
-            <span className="text-[10px] font-mono uppercase text-text-muted">Connections</span>
-            <p className="text-lg font-bold font-mono text-accent-amber">{connections.length}</p>
-          </div>
+      }
+    >
+      <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-border-subtle bg-border-subtle text-center">
+        <div className="bg-surface px-2 py-2.5">
+          <dt className="text-[11px] text-text-muted">Tracks</dt>
+          <dd className="mt-0.5 font-mono text-[15px] text-text-primary tabular">{artistTracks.length}</dd>
         </div>
+        <div className="bg-surface px-2 py-2.5">
+          <dt className="text-[11px] text-text-muted">Connections</dt>
+          <dd className="mt-0.5 font-mono text-[15px] text-text-primary tabular">{connections.length}</dd>
+        </div>
+        <div className="bg-surface px-2 py-2.5" title={prominence.note}>
+          <dt className="text-[11px] text-text-muted">{artist.source === 'spotify' ? 'Popularity' : 'Prominence'}</dt>
+          <dd className="mt-0.5 font-mono text-[15px] text-text-primary tabular">{prominence.value}</dd>
+        </div>
+      </dl>
+      <p className="mt-2 text-[11px] leading-snug text-text-muted">{prominence.note}</p>
 
-        {/* Genres */}
-        <div>
-          <h4 className="text-xs font-mono uppercase text-text-muted mb-2 tracking-wider">
-            Harmonic Spectra (Genres)
-          </h4>
-          <div className="flex flex-wrap gap-1.5">
-            {(artist.genres || []).map((genre) => (
-              <span
-                key={genre}
-                className="px-2.5 py-1 rounded-md text-xs font-mono bg-surface-raised border border-border-subtle text-text-secondary"
-              >
-                {genre}
-              </span>
+      {artist.genres.length > 0 && (
+        <PlateSection title="Genres">
+          <ul className="flex flex-wrap gap-1.5">
+            {artist.genres.map((g) => (
+              <li key={g} className="rounded-full border border-border-subtle px-2.5 py-0.5 text-[12px] text-text-secondary">
+                {g}
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </PlateSection>
+      )}
 
-        {/* Bio */}
-        {artist.bio && (
-          <div>
-            <h4 className="text-xs font-mono uppercase text-text-muted mb-1.5 tracking-wider">
-              Astronomical Provenance
-            </h4>
-            <p className="text-xs text-text-secondary leading-relaxed">{artist.bio}</p>
-          </div>
-        )}
-
-        {/* Orbiting Planetary Tracks */}
-        {artistTracks.length > 0 && (
-          <div>
-            <h4 className="text-xs font-mono uppercase text-text-muted mb-2 tracking-wider flex items-center gap-1.5">
-              <Disc className="w-3.5 h-3.5 text-accent-cyan" /> Orbiting Planetary Tracks (
-              {artistTracks.length})
-            </h4>
-            <div className="space-y-1.5">
-              {artistTracks.map((track) => (
+      {artistTracks.length > 0 && (
+        <PlateSection title="Planets in orbit" count={artistTracks.length}>
+          <ul className="-mx-2">
+            {artistTracks.map((t) => (
+              <li key={t.id}>
                 <button
                   type="button"
-                  key={track.id}
-                  onClick={() => onSelectTrack(track)}
-                  className="w-full text-left p-2.5 rounded-lg bg-surface-raised/60 hover:bg-surface-raised border border-border-subtle flex items-center justify-between group transition-all"
+                  onClick={() => onSelectTrack(t)}
+                  className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-white/[0.04]"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{ backgroundColor: track.planetColor || '#64DFFF' }}
-                    />
-                    <span className="text-xs font-medium text-text-primary group-hover:text-accent-cyan">
-                      {track.title}
-                    </span>
-                  </div>
-                  {track.durationMs && (
-                    <span className="text-[10px] font-mono text-text-muted">
-                      {Math.floor(track.durationMs / 60000)}:
-                      {Math.floor((track.durationMs % 60000) / 1000).toString().padStart(2, '0')}
-                    </span>
+                  <span
+                    aria-hidden
+                    className="h-3 w-3 shrink-0 rounded-full"
+                    style={{
+                      background: `radial-gradient(circle at 35% 35%, ${paletteFor(t.id).colors[2]}, ${paletteFor(t.id).colors[0]})`,
+                    }}
+                  />
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-text-primary">{t.title}</span>
+                  {formatDuration(t.durationMs) && (
+                    <span className="font-mono text-[11px] text-text-muted tabular">{formatDuration(t.durationMs)}</span>
                   )}
                 </button>
-              ))}
-            </div>
-          </div>
-        )}
+              </li>
+            ))}
+          </ul>
+        </PlateSection>
+      )}
 
-        {/* Constellation Relationships */}
-        {connections.length > 0 && (
-          <div>
-            <h4 className="text-xs font-mono uppercase text-text-muted mb-2 tracking-wider flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-accent-violet" /> Constellation Neighbors (
-              {connections.length})
-            </h4>
-            <div className="space-y-2">
-              {connections.map(({ otherArtist, relationship }) => (
-                <div
-                  key={relationship.id}
-                  onClick={() => otherArtist && onSelectArtist(otherArtist)}
-                  className="p-2.5 rounded-lg bg-surface-raised/60 hover:bg-surface-raised border border-border-subtle cursor-pointer group transition-all"
+      <PlateSection title="Connections" count={connections.length}>
+        {connections.length === 0 ? (
+          <p className="text-[13px] leading-relaxed text-text-secondary">
+            No known links to other artists in your library yet. Spotify only reports a link when two artists share a
+            track credit or genres.
+          </p>
+        ) : (
+          <ul className="-mx-2">
+            {connections.map(({ rel, other }) => (
+              <li key={rel.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectArtist(other)}
+                  className="w-full rounded-md px-2 py-2 text-left transition-colors hover:bg-white/[0.04]"
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-semibold text-text-primary group-hover:text-accent-violet">
-                      {otherArtist?.name}
+                  <span className="flex items-baseline justify-between gap-3">
+                    <span className="truncate text-[13px] font-medium text-text-primary">{other.name}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-text-muted">
+                      <svg aria-hidden width="16" height="2" className="overflow-visible">
+                        <line
+                          x1="0"
+                          y1="1"
+                          x2="16"
+                          y2="1"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeDasharray={rel.type === 'collaborator' ? undefined : '3 2'}
+                        />
+                      </svg>
+                      {relationshipLabel(rel.type)}
                     </span>
-                    <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface border border-border-subtle text-accent-amber">
-                      {relationship.type.replace('_', ' ')}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-text-muted leading-snug line-clamp-2">
-                    {relationship.explanation}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
+                  </span>
+                  <span className="mt-0.5 block text-[12px] leading-snug text-text-muted line-clamp-2">{rel.explanation}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-      </div>
-
-      {/* Footer Action: Cosmic Journey */}
-      <div className="pt-3 border-t border-border-subtle">
-        <button
-          type="button"
-          onClick={() => onStartJourney(artist)}
-          className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-accent-violet to-accent-cyan text-white font-medium text-xs flex items-center justify-center gap-2 hover:opacity-95 shadow-[0_0_15px_rgba(140,108,255,0.3)] transition-all cursor-pointer"
-        >
-          <Route className="w-4 h-4" />
-          <span>Launch Cosmic Journey from {artist.name}</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </aside>
+      </PlateSection>
+    </Plate>
   );
 }
-

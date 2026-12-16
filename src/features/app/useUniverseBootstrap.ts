@@ -3,7 +3,6 @@
 import { useEffect, useRef } from 'react';
 import { db, initializeDatabase, saveSpotifyUniverseData } from '@/lib/storage/db';
 import { SpotifyAdapter } from '@/features/music/spotify/spotifyAdapter';
-import { alignUniverseToMasterSpiralGalaxy } from '@/features/music/spotify/spotifyMapper';
 import { useSonaraStore, toast } from '@/store/useSonaraStore';
 import type { MusicUniverseData } from '@/types';
 
@@ -43,8 +42,7 @@ export async function reloadUniverseFromDb(): Promise<void> {
     db.clusters.toArray(),
     db.albums.toArray(),
   ]);
-  const aligned = artists.length > 0 ? alignUniverseToMasterSpiralGalaxy(artists, tracks, clusters) : { artists, tracks, clusters };
-  useSonaraStore.getState().setUniverse({ ...aligned, relationships, albums });
+  useSonaraStore.getState().setUniverse({ artists, tracks, clusters, relationships, albums });
 }
 
 /**
@@ -98,14 +96,7 @@ export function useUniverseBootstrap() {
         }
 
         if (artists.length > 0) {
-          const aligned = alignUniverseToMasterSpiralGalaxy(artists, tracks, clusters);
-          store.setUniverse({
-            artists: aligned.artists,
-            tracks: aligned.tracks,
-            clusters: aligned.clusters,
-            relationships,
-            albums,
-          });
+          store.setUniverse({ artists, tracks, clusters, relationships, albums });
         }
         store.markUniverseLoaded();
 
