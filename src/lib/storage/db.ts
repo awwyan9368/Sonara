@@ -56,6 +56,11 @@ export class SonaraDatabase extends Dexie {
         const current = await prefs.get('user_prefs');
         if (current) await prefs.put({ ...DEFAULT_PREFERENCES, ...current, id: 'user_prefs' });
       });
+
+    // Schema version 3: index snapshots by dataset fingerprint (one snapshot per library state).
+    this.version(3).stores({
+      snapshots: 'id, timestamp, datasetFingerprint',
+    });
   }
 }
 
@@ -209,4 +214,15 @@ export async function importDatabaseBackup(jsonString: string): Promise<{ succes
 /** Persist preferences. Storage failures are reported but never block the UI. */
 export async function savePreferences(prefs: UserPreferences): Promise<void> {
   await db.preferences.put({ id: 'user_prefs', ...prefs });
+}
+
+/**
+ * Store a TasteDNA snapshot once per distinct library state. Re-analysing the same
+ * library does not add a duplicate. Returns true when a new snapshot was written.
+ */
+export async function saveSnapshotIfNew(snapshot: TasteSnapshot): Promise<boolean> {
+  const existing = await db.snapshots.where('datasetFingerprint').equals(snapshot.datasetFingerprint).count().catch(() => 0);
+  if (existing > 0) return false;
+  await db.snapshots.put(snapshot);
+  return true;
 }

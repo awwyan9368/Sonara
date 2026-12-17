@@ -327,12 +327,12 @@ export default function SonaraMainPage() {
 
         {activeTab === 'tastedna' && (
           <TasteDnaView
-            artists={artists}
-            tracks={tracks}
-            relationships={relationships}
-            clusters={clusters}
             onFocusClusterInUniverse={(id) => selectCluster(id)}
             onSelectArtist={onSelectArtist}
+            onFollowPath={(path) => {
+              setActiveJourneyPath(path);
+              selectArtist(path[path.length - 1]);
+            }}
           />
         )}
 

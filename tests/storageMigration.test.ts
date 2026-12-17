@@ -32,7 +32,7 @@ describe('IndexedDB schema migration', () => {
 
     const upgraded = new SonaraDatabase();
     await upgraded.open();
-    expect(upgraded.verno).toBe(2);
+    expect(upgraded.verno).toBe(3);
     expect(await upgraded.journeys.get('j1')).toMatchObject({ orderedPath: ['a', 'b'] });
     const prefs = await upgraded.preferences.get('user_prefs');
     expect(prefs?.visualQuality).toBe('performance'); // user value kept

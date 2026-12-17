@@ -1,328 +1,399 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import {
-  Dna,
-  Compass,
-  Sparkles,
-  Layers,
-  ArrowRight,
-  TrendingUp,
-  Share2,
-  Info,
-} from 'lucide-react';
-import { Artist, Track, Relationship, TasteCluster } from '@/types';
-import { analyzeTasteDna } from '../algorithms/tasteEngine';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Compass, Route } from 'lucide-react';
+import type { Artist, TasteSnapshot } from '@/types';
+import { useSonaraStore } from '@/store/useSonaraStore';
+import { db, saveSnapshotIfNew } from '@/lib/storage/db';
+import { analyzeTaste, discoverFrom, toSnapshot, type Share } from '../algorithms/tasteEngine';
+import { UNCONNECTED_CLUSTER_ID } from '../algorithms/clustering';
+import { TasteMap } from './TasteMap';
 
 interface TasteDnaViewProps {
-  artists: Artist[];
-  tracks: Track[];
-  relationships: Relationship[];
-  clusters: TasteCluster[];
   onFocusClusterInUniverse: (clusterId: string) => void;
   onSelectArtist: (artist: Artist) => void;
+  onFollowPath: (path: string[]) => void;
 }
 
-export function TasteDnaView({
-  artists,
-  tracks,
-  relationships,
-  clusters,
-  onFocusClusterInUniverse,
-  onSelectArtist,
-}: TasteDnaViewProps) {
-  const analysis = useMemo(
-    () => analyzeTasteDna(artists, tracks, relationships, clusters),
-    [artists, tracks, relationships, clusters]
-  );
+const pct = (s: Share) => `${Math.round(s.ratio * 100)}%`;
+const Num = ({ children }: { children: React.ReactNode }) => (
+  <span className="font-mono text-text-primary tabular">{children}</span>
+);
 
-  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(
-    clusters[0]?.id || null
+function Section({ title, note, children, className = '' }: { title: string; note?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`min-w-0 ${className}`}>
+      <h2 className="font-display text-[22px] leading-tight text-text-primary">{title}</h2>
+      {note && <p className="mt-1 max-w-[60ch] text-[13px] leading-relaxed text-text-secondary">{note}</p>}
+      <div className="mt-4">{children}</div>
+    </section>
   );
+}
 
-  const activeCluster = clusters.find((c) => c.id === selectedClusterId);
-  const activeClusterBreakdown = analysis.clusterBreakdowns.find(
-    (b) => b.clusterId === selectedClusterId
+function ArtistLink({ artist, onSelect }: { artist: Artist; onSelect: (a: Artist) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(artist)}
+      className="text-left text-text-primary underline-offset-4 transition-colors hover:text-white hover:underline"
+    >
+      {artist.name}
+    </button>
   );
+}
+
+export function TasteDnaView({ onFocusClusterInUniverse, onSelectArtist, onFollowPath }: TasteDnaViewProps) {
+  const universe = useSonaraStore((s) => s.universe);
+  const analysis = useMemo(() => analyzeTaste(universe), [universe]);
+  const byId = useMemo(() => new Map(universe.artists.map((a) => [a.id, a])), [universe.artists]);
+
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  const selected =
+    analysis.clusters.find((c) => c.cluster.id === selectedClusterId) ??
+    analysis.clusters.find((c) => c.cluster.id !== UNCONNECTED_CLUSTER_ID) ??
+    null;
+
+  const [seedId, setSeedId] = useState<string>('');
+  const seed = byId.get(seedId) ?? [...universe.artists].sort((a, b) => b.prominence - a.prominence)[0];
+  const discoveries = useMemo(() => (seed ? discoverFrom(seed.id, universe) : []), [seed, universe]);
+
+  const [history, setHistory] = useState<TasteSnapshot[]>([]);
+  useEffect(() => {
+    if (universe.artists.length === 0) return;
+    let live = true;
+    (async () => {
+      try {
+        await saveSnapshotIfNew(toSnapshot(analysis));
+        const all = await db.snapshots.orderBy('timestamp').reverse().limit(12).toArray();
+        if (live) setHistory(all);
+      } catch {
+        // Storage unavailable: history simply stays empty.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [analysis, universe.artists.length]);
+
+  if (universe.artists.length === 0) {
+    return (
+      <div className="flex h-full items-center justify-center p-6 text-center">
+        <div className="max-w-[44ch]">
+          <h1 className="font-display text-[34px] text-text-primary">TasteDNA</h1>
+          <p className="mt-3 text-[15px] leading-relaxed text-text-secondary">
+            Once your Spotify library is synced, this page measures what it is made of: its taste clusters, genres, the
+            artists that bridge them, and where to go next.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const c = analysis.composition;
+  const d = analysis.diversity;
+  const topGenres = analysis.genres.slice(0, 10);
+  const maxGenre = topGenres[0]?.artists.count ?? 1;
+  const members = selected ? selected.cluster.memberArtistIds.map((id) => byId.get(id)).filter((a): a is Artist => !!a) : [];
+  const memberIds = new Set(members.map((m) => m.id));
+  const clusterGenres = selected
+    ? (() => {
+        const counts = new Map<string, number>();
+        for (const m of members) for (const g of new Set(m.genres)) counts.set(g, (counts.get(g) ?? 0) + 1);
+        return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
+      })()
+    : [];
+  const clusterBridges = analysis.bridges.filter((b) => memberIds.has(b.artist.id));
 
   return (
-    <div className="w-full h-full overflow-y-auto p-6 md:p-10 bg-background text-text-primary">
-      <div className="max-w-6xl mx-auto space-y-8 pb-12">
-        {/* Title Header */}
-        <header className="border-b border-border-subtle pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-accent-cyan mb-2">
-              <Dna className="w-5 h-5" />
-              <span className="text-xs font-mono uppercase tracking-widest">
-                Music Intelligence & Taste Dynamics
-              </span>
-            </div>
-            <h1 className="text-3xl font-extrabold tracking-tight">TasteDNA Profile</h1>
-            <p className="text-sm text-text-secondary mt-1 max-w-2xl">
-              Calculated from multi-signal graph topology, harmonic spectra, and relational clustering.
-              All insights are derived strictly from active library entities.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs font-mono text-text-muted bg-surface-raised px-3 py-1.5 rounded-lg border border-border-subtle shrink-0">
-            <span>Algorithm: {analysis.snapshot.algorithmVersion}</span>
-          </div>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-[1180px] px-5 pb-24 pt-8 md:px-10 md:pt-12">
+        <header>
+          <h1 className="font-display text-[40px] leading-none text-text-primary md:text-[52px]">TasteDNA</h1>
+          <p className="mt-4 max-w-[62ch] text-[15px] leading-relaxed text-text-secondary">
+            What your library is made of, measured from its <Num>{c.artists}</Num> artists, <Num>{c.tracks}</Num> tracks and{' '}
+            <Num>{c.relationships}</Num> known links (<Num>{c.collaborations}</Num> shared track credits). Artists form{' '}
+            <Num>{c.clusters}</Num> taste {c.clusters === 1 ? 'cluster' : 'clusters'}. <Num>{pct(c.artistsWithGenres)}</Num> of artists
+            have genre tags; <Num>{pct(c.connectedArtists)}</Num> have at least one link.
+          </p>
         </header>
 
-        {/* Library Composition Summary Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-1">
-            <span className="text-xs font-mono uppercase text-text-muted">Total Artists</span>
-            <p className="text-2xl font-bold font-mono text-text-primary">
-              {analysis.snapshot.computedMetrics.totalArtists}
+        {/* Map and the selected cluster */}
+        <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <div className="rounded-xl border border-border-subtle bg-surface/60 p-3 md:p-5">
+            <TasteMap data={universe} selectedId={selected?.cluster.id ?? null} onSelect={setSelectedClusterId} />
+            <p className="px-2 pt-2 text-[12px] text-text-muted">
+              Your universe from above. Disc size is the number of artists; lines are links between clusters.
             </p>
-            <span className="text-[10px] text-text-muted">Catalog celestial nodes</span>
+          {/* Cluster list: keyboard- and screen-reader-friendly alternative to the map */}
+          <nav aria-label="All clusters" className="mt-4 px-1">
+            <ul className="flex flex-wrap gap-2">
+              {analysis.clusters.map((cs) => (
+                <li key={cs.cluster.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClusterId(cs.cluster.id)}
+                    aria-pressed={cs.cluster.id === selected?.cluster.id}
+                    className={`flex h-8 items-center gap-2 rounded-full border px-3 text-[12px] transition-colors ${
+                      cs.cluster.id === selected?.cluster.id
+                        ? 'border-border-strong bg-white/[0.06] text-text-primary'
+                        : 'border-border-subtle text-text-secondary hover:border-border-strong hover:text-text-primary'
+                    }`}
+                  >
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: cs.cluster.color }} />
+                    {cs.cluster.label}
+                    <span className="font-mono text-text-muted tabular">{cs.artists.count}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
           </div>
 
-          <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-1">
-            <span className="text-xs font-mono uppercase text-text-muted">Catalog Tracks</span>
-            <p className="text-2xl font-bold font-mono text-accent-cyan">
-              {analysis.snapshot.computedMetrics.totalTracks}
-            </p>
-            <span className="text-[10px] text-text-muted">Orbiting planetary bodies</span>
-          </div>
+          {selected && (
+            <section aria-label="Selected cluster" className="min-w-0">
+              <p className="flex items-center gap-2 text-[13px] text-text-secondary">
+                <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: selected.cluster.color }} />
+                <Num>{selected.artists.count}</Num> of <Num>{selected.artists.of}</Num> artists ({pct(selected.artists)})
+              </p>
+              <h2 className="mt-1 font-display text-[30px] leading-[1.1] text-text-primary [text-wrap:balance]">{selected.cluster.label}</h2>
+              <p className="mt-2 text-[13px] leading-relaxed text-text-secondary">{selected.cluster.description}</p>
 
-          <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-1">
-            <span className="text-xs font-mono uppercase text-text-muted">Discrete Genres</span>
-            <p className="text-2xl font-bold font-mono text-accent-violet">
-              {analysis.snapshot.computedMetrics.totalGenres}
-            </p>
-            <span className="text-[10px] text-text-muted">Unique musical spectra</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-1">
-            <span className="text-xs font-mono uppercase text-text-muted flex items-center justify-between">
-              Diversity Index
-              <span className="text-[9px] text-accent-amber" title="Simpson's reciprocal diversity score: 1 - sum(p_i^2)">
-                [0-1]
-              </span>
-            </span>
-            <p className="text-2xl font-bold font-mono text-accent-amber">
-              {analysis.snapshot.computedMetrics.diversityScore}
-            </p>
-            <span className="text-[10px] text-text-muted">Normalized genre dispersion</span>
-          </div>
-        </div>
-
-        {/* Clusters Breakdown Grid */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <Compass className="w-5 h-5 text-accent-cyan" />
-              Harmonic Taste Clusters
-            </h2>
-            <span className="text-xs font-mono text-text-muted">
-              {clusters.length} Galactic Neighborhoods
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {analysis.clusterBreakdowns.map((cluster) => {
-              const isSelected = selectedClusterId === cluster.clusterId;
-
-              return (
-                <div
-                  key={cluster.clusterId}
-                  onClick={() => setSelectedClusterId(cluster.clusterId)}
-                  className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden ${
-                    isSelected
-                      ? 'bg-surface-raised border-accent-cyan shadow-[0_0_20px_rgba(100,223,255,0.15)]'
-                      : 'bg-surface border-border-subtle hover:bg-surface-raised/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <span
-                      className="w-3 h-3 rounded-full"
-                      style={{ backgroundColor: cluster.color, boxShadow: `0 0 8px ${cluster.color}` }}
-                    />
-                    <span className="text-xs font-mono font-bold text-accent-cyan">
-                      {cluster.percentage}%
-                    </span>
+              <dl className="mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-border-subtle bg-border-subtle text-center">
+                {[
+                  ['Tracks', selected.tracks],
+                  ['Links inside', selected.internalLinks],
+                  ['Links out', selected.externalLinks],
+                ].map(([k, v]) => (
+                  <div key={k} className="bg-surface px-2 py-2.5">
+                    <dt className="text-[11px] text-text-muted">{k}</dt>
+                    <dd className="mt-0.5 font-mono text-[15px] text-text-primary tabular">{v}</dd>
                   </div>
+                ))}
+              </dl>
 
-                  <h3 className="font-bold text-base text-text-primary mb-1">{cluster.label}</h3>
-
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {cluster.dominantGenres.slice(0, 2).map((g) => (
-                      <span
-                        key={g}
-                        className="text-[10px] font-mono px-2 py-0.5 rounded bg-surface border border-border-subtle text-text-muted"
-                      >
-                        {g}
-                      </span>
+              {clusterGenres.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="text-[12px] font-medium text-text-secondary">Genres in this cluster</h3>
+                  <ul className="mt-2 flex flex-wrap gap-1.5">
+                    {clusterGenres.map(([g, n]) => (
+                      <li key={g} className="rounded-full border border-border-subtle px-2.5 py-0.5 text-[12px] text-text-secondary">
+                        {g} <span className="font-mono text-text-muted tabular">{n}/{members.length}</span>
+                      </li>
                     ))}
-                  </div>
-
-                  {/* Progress bar */}
-                  <div className="w-full bg-surface h-1.5 rounded-full mt-4 overflow-hidden border border-border-subtle">
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{
-                        width: `${cluster.percentage}%`,
-                        backgroundColor: cluster.color,
-                      }}
-                    />
-                  </div>
+                  </ul>
                 </div>
-              );
-            })}
-          </div>
-        </section>
+              )}
 
-        {/* Selected Cluster Detail & Action */}
-        {activeCluster && activeClusterBreakdown && (
-          <div className="p-6 rounded-2xl bg-surface border border-accent-cyan/30 shadow-lg space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <span className="text-xs font-mono uppercase tracking-wider text-accent-cyan block mb-1">
-                  Active Cluster Focus
-                </span>
-                <h3 className="text-xl font-bold text-text-primary">{activeCluster.label}</h3>
-                <p className="text-xs text-text-secondary mt-1">{activeCluster.description}</p>
+              <div className="mt-5">
+                <h3 className="text-[12px] font-medium text-text-secondary">Artists</h3>
+                <ul className="mt-2 columns-2 gap-4 text-[13px] leading-7">
+                  {members.map((m) => (
+                    <li key={m.id} className="break-inside-avoid truncate">
+                      <ArtistLink artist={m} onSelect={onSelectArtist} />
+                    </li>
+                  ))}
+                </ul>
               </div>
+
+              {clusterBridges.length > 0 && (
+                <p className="mt-4 text-[13px] leading-relaxed text-text-secondary">
+                  Bridges out: {clusterBridges.slice(0, 3).map((b, i) => (
+                    <React.Fragment key={b.artist.id}>
+                      {i > 0 && ', '}
+                      <ArtistLink artist={b.artist} onSelect={onSelectArtist} /> to {b.reaches.map((r) => r.label).join(' and ')}
+                    </React.Fragment>
+                  ))}
+                  .
+                </p>
+              )}
 
               <button
                 type="button"
-                onClick={() => onFocusClusterInUniverse(activeCluster.id)}
-                className="py-2.5 px-4 rounded-xl bg-accent-cyan text-background font-semibold text-xs flex items-center gap-2 hover:bg-accent-cyan/90 transition-all shrink-0 cursor-pointer shadow-[0_0_12px_rgba(100,223,255,0.4)]"
+                onClick={() => onFocusClusterInUniverse(selected.cluster.id)}
+                className="mt-6 flex h-10 items-center gap-2 rounded-lg bg-text-primary px-4 text-[13px] font-medium text-background transition-[background-color,transform] hover:bg-white active:scale-[0.98]"
               >
-                <span>Navigate Universe to this Cluster</span>
-                <ArrowRight className="w-4 h-4" />
+                <Compass className="h-4 w-4" />
+                Show in the universe
               </button>
-            </div>
-
-            <div className="pt-3 border-t border-border-subtle">
-              <span className="text-xs font-mono text-text-muted uppercase block mb-2">
-                Member Artists in this Harmonic Neighborhood
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {activeClusterBreakdown.topArtists.map((artist) => (
-                  <button
-                    type="button"
-                    key={artist.id}
-                    onClick={() => onSelectArtist(artist)}
-                    className="px-3 py-1.5 rounded-lg bg-surface-raised hover:bg-surface border border-border-subtle text-xs font-medium text-text-primary hover:text-accent-cyan flex items-center gap-1.5 transition-colors"
-                  >
-                    <span>{artist.name}</span>
-                    <span className="text-[10px] font-mono text-accent-amber">
-                      {artist.prominence}%
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Bridge Artists & Discovery Suggestions */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Bridge Artists */}
-          <section className="p-5 rounded-2xl bg-surface border border-border-subtle space-y-4">
-            <div className="flex items-center gap-2">
-              <Share2 className="w-5 h-5 text-accent-violet" />
-              <div>
-                <h3 className="font-bold text-base text-text-primary">Galactic Bridge Artists</h3>
-                <p className="text-xs text-text-muted">
-                  Artists connecting multiple distinct taste clusters through collaborations
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {analysis.bridgeArtists.map((bridge) => (
-                <div
-                  key={bridge.artistId}
-                  className="p-3 rounded-xl bg-surface-raised border border-border-subtle space-y-1"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-text-primary">{bridge.artistName}</span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-surface text-accent-violet border border-border-subtle">
-                      Spans {bridge.connectsClusters.length} Clusters
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-text-secondary leading-relaxed">
-                    {bridge.explanation}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Discovery Suggestions */}
-          <section className="p-5 rounded-2xl bg-surface border border-border-subtle space-y-4">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-accent-amber" />
-              <div>
-                <h3 className="font-bold text-base text-text-primary">Cosmic Discovery Paths</h3>
-                <p className="text-xs text-text-muted">
-                  Suggested artists with mathematically verified affinity to your catalog
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {analysis.discoverySuggestions.map((rec) => (
-                <div
-                  key={rec.artist.id}
-                  onClick={() => onSelectArtist(rec.artist)}
-                  className="p-3 rounded-xl bg-surface-raised border border-border-subtle hover:border-accent-amber/50 transition-colors cursor-pointer space-y-1 group"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-text-primary group-hover:text-accent-amber">
-                      {rec.artist.name}
-                    </span>
-                    <span className="text-[10px] font-mono text-accent-amber">
-                      {Math.round(rec.affinityScore * 100)}% Affinity
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-text-secondary leading-snug">
-                    {rec.recommendedBecause}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
+            </section>
+          )}
         </div>
 
-        {/* Dominant Genres Distribution */}
-        <section className="p-5 rounded-2xl bg-surface border border-border-subtle space-y-4">
-          <h3 className="font-bold text-base text-text-primary flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-accent-cyan" />
-            Dominant Spectral Genres Distribution
-          </h3>
+        <div className="mt-16 grid grid-cols-[minmax(0,1fr)] gap-14 lg:grid-cols-2">
+          <Section
+            title="Genres"
+            note={`Share of the ${analysis.composition.artistsWithGenres.count} artists that have genre tags. An artist can carry several genres, so shares add up to more than 100%.`}
+          >
+            {topGenres.length === 0 ? (
+              <p className="text-[13px] text-text-secondary">None of your artists have genre tags, so there is nothing to measure here.</p>
+            ) : (
+              <ol className="space-y-2.5">
+                {topGenres.map((g) => (
+                  <li key={g.genre} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 text-[13px]">
+                    <span className="truncate text-text-primary" title={g.genre}>
+                      {g.genre}
+                    </span>
+                    <span className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                      <span
+                        className="block h-full rounded-full bg-text-secondary"
+                        style={{ width: `${(g.artists.count / maxGenre) * 100}%` }}
+                      />
+                    </span>
+                    <span className="font-mono text-[12px] text-text-muted tabular">
+                      {g.artists.count}/{g.artists.of}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Section>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {analysis.topGenres.map((genre) => (
-              <div
-                key={genre.name}
-                className="p-3 rounded-xl bg-surface-raised border border-border-subtle space-y-1"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-text-primary">{genre.name}</span>
-                  <span className="text-xs font-mono font-bold text-accent-cyan">
-                    {genre.percentage}%
-                  </span>
-                </div>
-                <div className="w-full bg-surface h-1 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-accent-cyan rounded-full"
-                    style={{ width: `${Math.min(100, genre.percentage * 2.5)}%` }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono text-text-muted">
-                  {genre.count} artist occurrences
-                </span>
+          <Section
+            title="Diversity"
+            note="Measured within your library only. There is no comparison with other listeners, so this says how spread out your genres are, not how unusual your taste is."
+          >
+            {d.genreTags === 0 ? (
+              <p className="text-[13px] text-text-secondary">Needs genre tags to measure.</p>
+            ) : (
+              <div>
+                <p className="text-[15px] leading-relaxed text-text-secondary">
+                  Your <Num>{d.genreTags}</Num> genre tags across <Num>{d.distinctGenres}</Num> distinct genres are spread like{' '}
+                  <span className="font-display text-[28px] italic text-text-primary">{d.effectiveGenres}</span> equally common genres.
+                </p>
+                <dl className="mt-5 divide-y divide-border-subtle border-y border-border-subtle text-[13px]">
+                  <div className="flex items-baseline justify-between gap-4 py-2.5">
+                    <dt className="text-text-secondary">Simpson diversity index</dt>
+                    <dd className="font-mono text-text-primary tabular">{d.simpson.toFixed(3)}</dd>
+                  </div>
+                  <div className="py-2.5 text-[12px] leading-relaxed text-text-muted">
+                    The chance that two genre tags picked at random from your library are different genres. 0 means every artist
+                    shares one genre; closer to 1 means genres are spread evenly. The “equally common genres” figure is its inverse
+                    form, 1 / Σp², where p is each genre’s share of all tags.
+                  </div>
+                </dl>
               </div>
-            ))}
-          </div>
-        </section>
+            )}
+          </Section>
+
+          <Section
+            title="Bridges"
+            note="Artists with links into a cluster other than their own. They are how one part of your taste leads to another."
+          >
+            {analysis.bridges.length === 0 ? (
+              <p className="text-[13px] text-text-secondary">No artist links two clusters yet.</p>
+            ) : (
+              <ul className="divide-y divide-border-subtle border-y border-border-subtle">
+                {analysis.bridges.slice(0, 8).map((b) => {
+                  const own = universe.clusters.find((cl) => cl.id === b.artist.clusterId);
+                  return (
+                    <li key={b.artist.id} className="flex items-baseline justify-between gap-4 py-2.5 text-[13px]">
+                      <span className="min-w-0">
+                        <ArtistLink artist={b.artist} onSelect={onSelectArtist} />
+                        <span className="block truncate text-[12px] text-text-muted">
+                          {own?.label} <ArrowRight className="inline h-3 w-3" aria-label="to" /> {b.reaches.map((r) => r.label).join(', ')}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[12px] text-text-muted tabular">
+                        {b.links} {b.links === 1 ? 'link' : 'links'}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Section>
+
+          <Section
+            title="Where to go next"
+            note="From one artist, the artists in your library you have not connected to directly: two steps away through a shared neighbour, or sharing genres with no link yet. Suggestions only use links and genres in your library."
+          >
+            <label className="flex items-center gap-3 text-[13px] text-text-secondary">
+              Start from
+              <select
+                value={seed?.id ?? ''}
+                onChange={(e) => setSeedId(e.target.value)}
+                className="h-9 min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface px-2 text-[13px] text-text-primary"
+              >
+                {[...universe.artists]
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {discoveries.length === 0 ? (
+              <p className="mt-4 text-[13px] leading-relaxed text-text-secondary">
+                Nothing new from {seed?.name}: every artist that shares a genre or a link with it is already a direct
+                neighbour.
+              </p>
+            ) : (
+              <ul className="mt-4 divide-y divide-border-subtle border-y border-border-subtle">
+                {discoveries.map((dsc) => (
+                  <li key={dsc.artist.id} className="py-3 text-[13px]">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <ArtistLink artist={dsc.artist} onSelect={onSelectArtist} />
+                      <span className="shrink-0 text-[11px] text-text-muted">
+                        {dsc.kind === 'two-steps' ? 'Two steps away' : 'Shared genres'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[12px] leading-snug text-text-muted">{dsc.explanation}</p>
+                    {dsc.path.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onFollowPath(dsc.path)}
+                        className="mt-1.5 flex items-center gap-1.5 text-[12px] text-accent-amber underline-offset-4 hover:underline"
+                      >
+                        <Route className="h-3.5 w-3.5" />
+                        Follow the path: {dsc.path.map((id) => byId.get(id)?.name).join(' → ')}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </div>
+
+        {history.length > 0 && (
+          <Section
+            className="mt-16"
+            title="History"
+            note="A snapshot is kept each time your library changes, so you can see how your taste moves over time."
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[520px] text-left text-[13px]">
+                <thead className="text-[12px] text-text-muted">
+                  <tr className="border-b border-border-subtle">
+                    <th className="py-2 font-normal">Date</th>
+                    <th className="py-2 text-right font-normal">Artists</th>
+                    <th className="py-2 text-right font-normal">Clusters</th>
+                    <th className="py-2 text-right font-normal">Genres</th>
+                    <th className="py-2 text-right font-normal">Simpson</th>
+                    <th className="py-2 pl-4 font-normal">Top genre</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((h, i) => (
+                    <tr key={h.id} className="border-b border-border-subtle">
+                      <td className="py-2 text-text-secondary">
+                        {new Date(h.timestamp).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
+                        {i === 0 && <span className="ml-2 text-[11px] text-text-muted">latest</span>}
+                      </td>
+                      <td className="py-2 text-right font-mono text-text-primary tabular">{h.computedMetrics.totalArtists}</td>
+                      <td className="py-2 text-right font-mono text-text-primary tabular">{h.computedMetrics.clusterCount}</td>
+                      <td className="py-2 text-right font-mono text-text-primary tabular">{h.computedMetrics.totalGenres}</td>
+                      <td className="py-2 text-right font-mono text-text-primary tabular">{h.computedMetrics.diversityScore.toFixed(3)}</td>
+                      <td className="py-2 pl-4 text-text-secondary">{h.computedMetrics.topGenres[0]?.name ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+        )}
       </div>
     </div>
   );
 }
-

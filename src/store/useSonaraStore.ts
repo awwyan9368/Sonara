@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import type { MusicUniverseData, UserPreferences, Journey } from '@/types';
 import { DEFAULT_PREFERENCES } from '@/lib/storage/defaults';
 import { applyUniverseLayout } from '@/features/universe/layout/universeLayout';
+import { applyTasteClusters } from '@/features/tastedna/algorithms/clustering';
 
 export type ActiveTab = 'explore' | 'tastedna' | 'synesthesia' | 'library' | 'settings';
 
@@ -119,8 +120,9 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
   toasts: [],
   confirmRequest: null,
 
-  // Positions are always derived here from the graph, never trusted from storage.
-  setUniverse: (data) => set({ universe: applyUniverseLayout(data) }),
+  // Taste clusters and positions are always derived here from the graph, never
+  // trusted from storage or from a provider's own grouping.
+  setUniverse: (data) => set({ universe: applyUniverseLayout(applyTasteClusters(data)) }),
   markUniverseLoaded: () => set({ universeLoaded: true }),
   setPreferences: (prefs) => set({ preferences: prefs }),
   setSpotifyConnected: (connected) => set({ spotifyConnected: connected }),
