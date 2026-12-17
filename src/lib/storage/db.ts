@@ -61,6 +61,21 @@ export class SonaraDatabase extends Dexie {
     this.version(3).stores({
       snapshots: 'id, timestamp, datasetFingerprint',
     });
+
+    // Schema version 4: Synesthesia has one visual with palettes; map retired preset names.
+    this.version(4)
+      .stores({})
+      .upgrade(async (tx) => {
+        const prefs = tx.table('preferences');
+        const current = await prefs.get('user_prefs');
+        if (!current) return;
+        const palettes = ['prism', 'ember', 'glacier'];
+        await prefs.put({
+          ...current,
+          defaultPreset: palettes.includes(current.defaultPreset) ? current.defaultPreset : 'prism',
+          visualIntensity: typeof current.visualIntensity === 'number' ? current.visualIntensity : 1,
+        });
+      });
   }
 }
 

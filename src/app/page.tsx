@@ -336,13 +336,7 @@ export default function SonaraMainPage() {
           />
         )}
 
-        {activeTab === 'synesthesia' && (
-          <SynesthesiaView
-            tracks={tracks}
-            onReturnToUniverse={() => setActiveTab('explore')}
-            reducedMotion={preferences.reducedMotion}
-          />
-        )}
+        {activeTab === 'synesthesia' && <SynesthesiaView onReturnToUniverse={() => setActiveTab('explore')} />}
 
         {activeTab === 'library' && (
           <LibraryView onReplayJourney={replayJourney} onSelectArtist={onSelectArtist} />

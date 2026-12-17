@@ -1,579 +1,602 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-  Play,
-  Pause,
-  Volume2,
-  VolumeX,
-  Upload,
-  Video,
-  Download,
-  Sliders,
-  Sparkles,
-  Music,
-  Compass,
-  Radio,
+  ArrowLeft,
+  AudioLines,
+  Circle,
+  FileAudio,
   Maximize2,
   Minimize2,
-  Eye,
-  EyeOff,
-  Mic,
-  MicOff,
-  CheckCircle2,
-  AlertCircle,
-  ExternalLink,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Square,
+  Volume2,
+  X,
 } from 'lucide-react';
-import { AudioEngine, PlaybackState } from '../audio/audioEngine';
-import { SynesthesiaCanvas, SynesthesiaPresetType } from '../visuals/SynesthesiaCanvas';
-import { SynesthesiaRecorder } from '../recording/canvasRecorder';
-import { SpotifyAdapter, SpotifyCurrentlyPlaying } from '@/features/music/spotify/spotifyAdapter';
-import { Track } from '@/types';
+import { useSonaraStore, toast } from '@/store/useSonaraStore';
+import { savePreferences } from '@/lib/storage/db';
+import { SpotifyAdapter, type SpotifyCurrentlyPlaying } from '@/features/music/spotify/spotifyAdapter';
+import { AudioEngine, CaptureError, type EngineStatus } from '../audio/audioEngine';
+import { BAND_NAMES, PITCH_CLASSES } from '../audio/musicAnalyzer';
+import { SynesthesiaRecorder, pickRecordingMime } from '../recording/canvasRecorder';
+import { PALETTES, type PrismPalette } from '../visuals/PrismWarp';
+
+const SynesthesiaCanvas = dynamic(() => import('../visuals/SynesthesiaCanvas').then((m) => m.SynesthesiaCanvas), {
+  ssr: false,
+});
 
 interface SynesthesiaViewProps {
-  tracks?: Track[];
   onReturnToUniverse: () => void;
-  reducedMotion?: boolean;
 }
 
-export function SynesthesiaView({ tracks = [], onReturnToUniverse, reducedMotion = false }: SynesthesiaViewProps) {
-  const [preset, setPreset] = useState<SynesthesiaPresetType>('ethereal_nebula');
-  const [playbackState, setPlaybackState] = useState<PlaybackState>('idle');
-  const [sensitivity, setSensitivity] = useState(1.2);
-  const [particleDensity, setParticleDensity] = useState(1.0);
-  const [volume, setVolume] = useState(0.8);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isAudioLoaded, setIsAudioLoaded] = useState(false);
-  const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
-  const [zenMode, setZenMode] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+const fmt = (s: number) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
-  // Recording state
-  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'processing' | 'finished'>('idle');
-  const recorderRef = useRef<SynesthesiaRecorder>(new SynesthesiaRecorder());
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+const BAND_LABELS = ['Sub', 'Bass', 'Low', 'Mid', 'High', 'Pres', 'Air'];
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Live Spotify Playback & System Audio Reactivity State
-  const [spotifyPlayback, setSpotifyPlayback] = useState<SpotifyCurrentlyPlaying | null>(null);
-  const [isCapturingLiveAudio, setIsCapturingLiveAudio] = useState(false);
-  const [audioCaptureStatus, setAudioCaptureStatus] = useState<
-    'idle' | 'requesting' | 'active' | 'stopped' | 'error'
-  >('idle');
-  const [audioCaptureError, setAudioCaptureError] = useState<string | null>(null);
-
-  // Poll Spotify playback state every 3.5s
-  useEffect(() => {
-    let isMounted = true;
-    const adapter = new SpotifyAdapter();
-
-    const poll = async () => {
-      try {
-        const cur = await adapter.getCurrentlyPlaying();
-        if (isMounted) {
-          setSpotifyPlayback(cur);
-          if (cur.isPlaying && cur.trackTitle) {
-            setLoadedFileName(`${cur.trackTitle} • ${cur.artistName}`);
-          }
-        }
-      } catch {
-        // Ignore polling error
-      }
-    };
-
-    poll();
-    const interval = setInterval(poll, 3500);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, []);
-
-  const handleStartLiveAudioCapture = async () => {
-    setAudioCaptureStatus('requesting');
-    setAudioCaptureError(null);
-    try {
-      const engine = AudioEngine.getInstance();
-      let stream: MediaStream | null = null;
-
-      if (navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices) {
-        try {
-          stream = await navigator.mediaDevices.getDisplayMedia({
-            video: true,
-            audio: {
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-            },
-          });
-        } catch (displayErr) {
-          console.warn('getDisplayMedia attempt was cancelled or rejected:', displayErr);
-        }
-      }
-
-      if (!stream || stream.getAudioTracks().length === 0) {
-        if (stream) {
-          stream.getTracks().forEach((t) => t.stop());
-        }
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-        });
-      }
-
-      if (!stream || stream.getAudioTracks().length === 0) {
-        throw new Error('No audio stream detected. Ensure "Share audio" is toggled in the browser prompt.');
-      }
-
-      await engine.startSystemAudioCapture(stream);
-      setIsCapturingLiveAudio(true);
-      setAudioCaptureStatus('active');
-    } catch (err) {
-      console.error('Audio capture error:', err);
-      setAudioCaptureStatus('error');
-      setAudioCaptureError(
-        err instanceof Error ? err.message : 'Could not access audio stream. Please grant permission.'
-      );
-    }
-  };
-
-  const handleStopLiveAudioCapture = () => {
-    AudioEngine.getInstance().stopSystemAudioCapture();
-    setIsCapturingLiveAudio(false);
-    setAudioCaptureStatus('stopped');
-  };
+/** Live readout of what the analyser hears, updated without React re-renders. */
+function SignalReadout() {
+  const bars = useRef<(HTMLSpanElement | null)[]>([]);
+  const hits = useRef<(HTMLSpanElement | null)[]>([]);
+  const tempo = useRef<HTMLSpanElement>(null);
+  const note = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const engine = AudioEngine.getInstance();
-    const unsub = engine.subscribeState((st) => setPlaybackState(st));
-    return () => unsub();
-  }, []);
-
-  const handleTogglePlay = async () => {
-    const engine = AudioEngine.getInstance();
-    if (playbackState === 'playing') {
-      engine.pause();
-    } else {
-      await engine.play();
-    }
-  };
-
-  const handleVolumeChange = (newVol: number) => {
-    setVolume(newVol);
-    setIsMuted(newVol === 0);
-    AudioEngine.getInstance().setVolume(newVol);
-  };
-
-  const handleToggleMute = () => {
-    if (isMuted) {
-      setIsMuted(false);
-      AudioEngine.getInstance().setVolume(volume || 0.8);
-    } else {
-      setIsMuted(true);
-      AudioEngine.getInstance().setVolume(0);
-    }
-  };
-
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      await AudioEngine.getInstance().loadLocalFile(file);
-      setIsAudioLoaded(true);
-      setLoadedFileName(file.name);
-      await AudioEngine.getInstance().play();
-    } catch (err) {
-      console.error('Audio file loading failed:', err);
-    }
-  };
-
-  const handleSelectSpotifyTrack = async (previewUrl: string, title: string) => {
-    try {
-      await AudioEngine.getInstance().loadAudioUrl(previewUrl);
-      setIsAudioLoaded(true);
-      setLoadedFileName(title);
-      await AudioEngine.getInstance().play();
-    } catch (err) {
-      console.error('Failed to load Spotify preview stream:', err);
-    }
-  };
-
-  const handleStartProceduralSynth = async () => {
-    setIsAudioLoaded(true);
-    setLoadedFileName('Procedural Cosmic Soundscape (Web Audio)');
-    await AudioEngine.getInstance().startProceduralDemoAudio();
-  };
-
-  const handleToggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
-    }
-  };
-
-  // Recording controls
-  const handleToggleRecord = async () => {
-    if (!canvasRef.current) return;
-
-    const recorder = recorderRef.current;
-    if (recordingState === 'recording') {
-      try {
-        setRecordingState('processing');
-        await recorder.stopRecording();
-        setRecordingState('finished');
-      } catch (e) {
-        console.error('Recording stop error:', e);
-        setRecordingState('idle');
-      }
-    } else {
-      const engine = AudioEngine.getInstance();
-      const started = recorder.startRecording({
-        canvas: canvasRef.current,
-        audioDestination: engine.getDestinationNode(),
-        audioContext: engine.getAudioContext(),
-        fps: 60,
+    let raf = 0;
+    const tick = () => {
+      const f = AudioEngine.getInstance().peek();
+      BAND_NAMES.forEach((name, i) => {
+        const el = bars.current[i];
+        if (el) el.style.transform = `scaleY(${0.06 + f.bands[name] * 0.94})`;
       });
-
-      if (started) {
-        setRecordingState('recording');
-      }
-    }
-  };
-
-  const handleDownloadVideo = () => {
-    recorderRef.current.downloadRecording(`sonara_${preset}_${Date.now()}.webm`);
-  };
-
-  const presetsList: Array<{ id: SynesthesiaPresetType; label: string }> = [
-    { id: 'ethereal_nebula', label: 'Ethereal Nebula (Ref A)' },
-    { id: 'spiral_resonance', label: 'Spiral Resonance (Ref B)' },
-    { id: 'stellar_geometry', label: 'Stellar Geometry (Ref C)' },
-    { id: 'cosmic_lightflow', label: 'Cosmic Lightflow (Ref D)' },
-    { id: 'singularity', label: 'Singularity (Ref E)' },
-  ];
+      [f.kick, f.snare, f.hat].forEach((v, i) => {
+        const el = hits.current[i];
+        if (el) el.style.opacity = String(0.25 + v * 0.75);
+      });
+      if (tempo.current) tempo.current.textContent = f.tempoBpm ? `${f.tempoBpm}` : '—';
+      if (note.current) note.current.textContent = f.pitchClass !== null && f.pitchStrength > 0.15 ? PITCH_CLASSES[f.pitchClass] : '—';
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   return (
-    <div className="relative w-full h-full bg-[#05060A] overflow-hidden select-none">
-      {/* 3D Generative Canvas */}
-      <SynesthesiaCanvas
-        preset={preset}
-        sensitivity={sensitivity}
-        particleDensity={particleDensity}
-        reducedMotion={reducedMotion}
-        onCanvasReady={(cvs) => {
-          canvasRef.current = cvs;
+    <div className="flex items-end gap-4" aria-label="What the analyser hears">
+      <div className="flex h-8 items-end gap-[3px]" aria-hidden>
+        {BAND_LABELS.map((l, i) => (
+          <span
+            key={l}
+            ref={(el) => {
+              bars.current[i] = el;
+            }}
+            title={l}
+            className="block h-8 w-[5px] origin-bottom rounded-sm bg-text-secondary transition-transform duration-75"
+            style={{ transform: 'scaleY(0.06)' }}
+          />
+        ))}
+      </div>
+      <div className="flex gap-2 text-[11px] text-text-muted" aria-hidden>
+        {['Kick', 'Snare', 'Hat'].map((l, i) => (
+          <span
+            key={l}
+            ref={(el) => {
+              hits.current[i] = el;
+            }}
+            className="rounded border border-border-subtle px-1.5 py-0.5 text-text-primary"
+            style={{ opacity: 0.25 }}
+          >
+            {l}
+          </span>
+        ))}
+      </div>
+      <dl className="flex gap-4 text-[11px] text-text-muted">
+        <div>
+          <dt>Tempo</dt>
+          <dd className="font-mono text-[13px] text-text-primary tabular">
+            <span ref={tempo}>—</span>
+            <span className="text-text-muted"> bpm</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Note</dt>
+          <dd className="font-mono text-[13px] text-text-primary">
+            <span ref={note}>—</span>
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+export function SynesthesiaView({ onReturnToUniverse }: SynesthesiaViewProps) {
+  const engine = AudioEngine.getInstance();
+  const preferences = useSonaraStore((s) => s.preferences);
+  const setPreferences = useSonaraStore((s) => s.setPreferences);
+  const spotifyConnected = useSonaraStore((s) => s.spotifyConnected);
+  const reduce = useReducedMotion() || preferences.reducedMotion;
+
+  const [status, setStatus] = useState<EngineStatus>(engine.getStatus());
+  const [time, setTime] = useState({ current: 0, duration: 0 });
+  const [volume, setVolume] = useState(0.85);
+  const [showSettings, setShowSettings] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const [recording, setRecording] = useState<{ startedAt: number } | null>(null);
+  const [nowPlaying, setNowPlaying] = useState<SpotifyCurrentlyPlaying | null>(null);
+  const [captureHelp, setCaptureHelp] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recorderRef = useRef(new SynesthesiaRecorder());
+
+  useEffect(() => engine.subscribe(setStatus), [engine]);
+  useEffect(() => engine.setSensitivity(preferences.audioSensitivity), [engine, preferences.audioSensitivity]);
+  // Leaving Synesthesia stops sound and releases the capture.
+  useEffect(() => () => engine.release(), [engine]);
+
+  useEffect(() => {
+    if (status.source !== 'file') return;
+    const id = setInterval(() => setTime({ current: engine.getCurrentTime(), duration: engine.getDuration() }), 250);
+    return () => clearInterval(id);
+  }, [engine, status.source]);
+
+  // What Spotify reports as playing, for context only (it is not where the audio comes from).
+  useEffect(() => {
+    if (!spotifyConnected) return;
+    const adapter = new SpotifyAdapter();
+    let live = true;
+    const poll = async () => {
+      try {
+        const now = await adapter.getCurrentlyPlaying();
+        if (live) setNowPlaying(now);
+      } catch {
+        if (live) setNowPlaying(null);
+      }
+    };
+    poll();
+    const id = setInterval(poll, 6000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [spotifyConnected]);
+
+  // Hide the controls while music plays and the pointer is still.
+  useEffect(() => {
+    if (status.state !== 'playing') {
+      setChromeVisible(true);
+      return;
+    }
+    let timer = setTimeout(() => setChromeVisible(false), 3500);
+    const wake = () => {
+      setChromeVisible(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setChromeVisible(false), 3500);
+    };
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('keydown', wake);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('keydown', wake);
+    };
+  }, [status.state]);
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const update = useCallback(
+    (patch: Partial<typeof preferences>) => {
+      const next = { ...useSonaraStore.getState().preferences, ...patch };
+      setPreferences(next);
+      savePreferences(next).catch(() => undefined);
+    },
+    [setPreferences]
+  );
+
+  const loadFile = async (file: File) => {
+    try {
+      await engine.loadFile(file);
+      await engine.play();
+    } catch (err) {
+      toast.error('Could not play that file', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const startCapture = async () => {
+    try {
+      await engine.startCapture();
+      setCaptureHelp(false);
+      toast.success('Listening to your computer’s audio', 'Analysed in this browser only. Nothing is recorded or uploaded.');
+    } catch (err) {
+      if (err instanceof CaptureError && err.reason === 'cancelled') return;
+      if (err instanceof CaptureError && err.reason === 'no-audio') setCaptureHelp(true);
+      toast.error('Could not listen to system audio', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const toggleRecording = async () => {
+    const rec = recorderRef.current;
+    if (recording) {
+      try {
+        await rec.stopRecording();
+        rec.downloadRecording(`sonara-synesthesia-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${rec.getExtension()}`);
+        toast.success('Recording saved', 'Downloaded to your device.');
+      } catch (err) {
+        toast.error('Recording failed', err instanceof Error ? err.message : String(err));
+      } finally {
+        setRecording(null);
+      }
+      return;
+    }
+    if (!canvasRef.current) return;
+    if (!pickRecordingMime()) {
+      toast.error('Recording is not supported in this browser', 'Try Chrome, Edge or Firefox on a computer.');
+      return;
+    }
+    const ok = rec.startRecording({ canvas: canvasRef.current, audioTap: engine.getRecordingTap(), fps: 60 });
+    if (ok) setRecording({ startedAt: Date.now() });
+    else toast.error('Could not start recording', 'The browser refused to record this canvas.');
+  };
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+    else rootRef.current?.requestFullscreen().catch(() => toast.error('Full screen is not available here'));
+  };
+
+  const [recElapsed, setRecElapsed] = useState(0);
+  useEffect(() => {
+    if (!recording) return;
+    const id = setInterval(() => setRecElapsed((Date.now() - recording.startedAt) / 1000), 500);
+    return () => clearInterval(id);
+  }, [recording]);
+
+  const hasSource = status.source !== 'none';
+  const palette = preferences.defaultPreset as PrismPalette;
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative h-full w-full overflow-hidden bg-[#030305]"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) loadFile(file);
+      }}
+      style={{ cursor: chromeVisible ? undefined : 'none' }}
+    >
+      <div className="absolute inset-0">
+        <SynesthesiaCanvas
+          quality={preferences.visualQuality}
+          particleDensity={preferences.particleDensity}
+          palette={palette}
+          intensity={preferences.visualIntensity}
+          reducedMotion={reduce}
+          onCanvasReady={(c) => {
+            canvasRef.current = c;
+          }}
+        />
+      </div>
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) loadFile(f);
+          e.target.value = '';
         }}
       />
 
-      {/* Zen Mode Toggle Button (Always visible in corner) */}
-      <button
-        type="button"
-        onClick={() => setZenMode((prev) => !prev)}
-        className="absolute top-5 right-5 z-40 p-2.5 rounded-full bg-surface/80 border border-border-subtle hover:border-accent-cyan text-text-secondary hover:text-text-primary backdrop-blur-md transition-all shadow-lg cursor-pointer"
-        title={zenMode ? 'Exit Zen Mode (Show Controls)' : 'Enter Zen Mode (Hide Controls)'}
+      {/* Top bar */}
+      <div
+        className={`absolute inset-x-3 top-3 z-20 flex items-center justify-between transition-opacity duration-500 md:inset-x-4 md:top-4 ${
+          chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
       >
-        {zenMode ? <Eye className="w-4 h-4 text-accent-cyan" /> : <EyeOff className="w-4 h-4" />}
-      </button>
+        <button
+          type="button"
+          onClick={onReturnToUniverse}
+          className="flex h-9 items-center gap-2 rounded-lg border border-border-subtle bg-surface/70 px-3 text-[13px] text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Universe
+        </button>
+        <div className="flex items-center gap-2">
+          {recording && (
+            <span className="flex h-9 items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 font-mono text-[12px] text-[#ff9b9e] tabular" role="status">
+              <span className="h-2 w-2 rounded-full bg-danger" aria-hidden />
+              {fmt(recElapsed)}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowSettings((v) => !v)}
+            aria-expanded={showSettings}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface/70 text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+            aria-label="Visual settings"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface/70 text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+            aria-label={fullscreen ? 'Exit full screen' : 'Full screen'}
+          >
+            {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
 
-      {/* Top Floating Bar (Hidden in Zen Mode) */}
-      {!zenMode && (
-        <div className="absolute top-5 left-5 right-20 flex items-center justify-between pointer-events-none z-30 animate-in fade-in">
-          <div className="flex items-center gap-3 pointer-events-auto">
-            <button
-              type="button"
-              onClick={onReturnToUniverse}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface/85 border border-border-subtle hover:border-accent-cyan text-text-secondary hover:text-text-primary backdrop-blur-md transition-all text-xs font-mono"
-            >
-              <Compass className="w-3.5 h-3.5 text-accent-cyan" />
-              <span>Return to SoundGalaxy</span>
-            </button>
+      {/* Source chooser */}
+      <AnimatePresence>
+        {!hasSource && (
+          <motion.div
+            key="chooser"
+            className="absolute inset-0 z-10 flex items-center justify-center p-5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.25 } }}
+          >
+            <div className="w-full max-w-[520px] text-center">
+              <h1 className="font-display text-[40px] leading-none text-text-primary md:text-[52px]">Synesthesia</h1>
+              <p className="mx-auto mt-4 max-w-[40ch] text-[15px] leading-relaxed text-text-secondary">
+                Light that moves with the music: kicks, snares, hats, tempo, pitch and build-ups each drive their own part of it.
+              </p>
 
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface/70 border border-border-subtle backdrop-blur-md text-[11px] font-mono text-text-muted">
-              <Radio className="w-3 h-3 text-accent-violet animate-pulse" />
-              <span className="truncate max-w-[220px]">
-                {loadedFileName || 'No audio loaded (procedural visualizer)'}
-              </span>
+              <div className="mt-8 grid gap-3 text-left sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={startCapture}
+                  disabled={!AudioEngine.captureSupported()}
+                  className="group rounded-xl border border-border-subtle bg-surface/80 p-4 text-left transition-colors hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <AudioLines className="h-5 w-5 text-accent-amber" />
+                  <span className="mt-3 block text-[15px] font-medium text-text-primary">Listen to what’s playing</span>
+                  <span className="mt-1 block text-[12px] leading-snug text-text-secondary">
+                    {AudioEngine.captureSupported()
+                      ? 'Spotify or anything else on this computer. Taken digitally, not through a microphone.'
+                      : 'Needs Chrome or Edge on a computer.'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="group rounded-xl border border-border-subtle bg-surface/80 p-4 text-left transition-colors hover:border-border-strong"
+                >
+                  <FileAudio className="h-5 w-5 text-text-secondary" />
+                  <span className="mt-3 block text-[15px] font-medium text-text-primary">Play an audio file</span>
+                  <span className="mt-1 block text-[12px] leading-snug text-text-secondary">MP3, WAV, OGG or M4A, or drop one anywhere here.</span>
+                </button>
+              </div>
+
+              <details className="mt-5 text-left text-[12px] leading-relaxed text-text-secondary" open={captureHelp}>
+                <summary className="cursor-pointer text-text-muted hover:text-text-secondary">How listening works</summary>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  <li>Start your music in Spotify (the app, or the web player in another tab).</li>
+                  <li>Press “Listen to what’s playing”. Your browser asks what to share.</li>
+                  <li>
+                    Choose <strong className="text-text-primary">Entire screen</strong> and switch on{' '}
+                    <strong className="text-text-primary">Share system audio</strong>. Or choose the Spotify tab and switch on{' '}
+                    <strong className="text-text-primary">Share tab audio</strong>.
+                  </li>
+                </ol>
+                <p className="mt-2 text-text-muted">
+                  The browser hands SONARA a digital copy of the sound already playing. Playback is not interrupted, nothing plays
+                  twice, no microphone is used, and the audio is analysed here and never uploaded. Spotify does not let apps read
+                  its audio directly, so this is the way in. If “Share system audio” is not offered on your computer, share the
+                  Spotify web player tab instead.
+                </p>
+              </details>
+
+              {nowPlaying?.isPlaying && nowPlaying.trackTitle && (
+                <p className="mt-5 text-[12px] text-text-muted">
+                  Spotify is playing <span className="text-text-secondary">{nowPlaying.trackTitle}</span>
+                  {nowPlaying.artistName ? ` by ${nowPlaying.artistName}` : ''}
+                  {nowPlaying.deviceName ? ` on ${nowPlaying.deviceName}` : ''}.
+                </p>
+              )}
             </div>
-          </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          {/* 5-Preset Selector Tabs */}
-          <div className="flex items-center gap-1 p-1 rounded-full bg-surface/85 border border-border-subtle backdrop-blur-md pointer-events-auto shadow-xl">
-            {presetsList.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPreset(p.id)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
-                  preset === p.id
-                    ? 'bg-accent-violet text-white shadow-[0_0_15px_rgba(140,108,255,0.5)] font-semibold'
-                    : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+      {/* Dock */}
+      {hasSource && (
+        <div
+          className={`absolute inset-x-3 bottom-3 z-20 transition-opacity duration-500 md:inset-x-auto md:bottom-5 md:left-1/2 md:w-[min(760px,calc(100%-2.5rem))] md:-translate-x-1/2 ${
+            chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
+          <div className="rounded-xl border border-border-subtle bg-surface/85 p-3.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-3">
+              {status.source === 'file' ? (
+                <button
+                  type="button"
+                  onClick={() => (status.state === 'playing' ? engine.pause() : engine.play().catch(() => undefined))}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-text-primary text-background transition-transform active:scale-95"
+                  aria-label={status.state === 'playing' ? 'Pause' : 'Play'}
+                >
+                  {status.state === 'playing' ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
+                </button>
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-accent-amber/40" aria-hidden>
+                  <span className="h-2.5 w-2.5 rounded-full bg-accent-amber" />
+                </span>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] text-text-primary">
+                  {status.source === 'capture' ? 'Listening to your computer’s audio' : status.label}
+                </p>
+                <p className="truncate text-[12px] text-text-muted">
+                  {status.source === 'capture'
+                    ? nowPlaying?.isPlaying && nowPlaying.trackTitle
+                      ? `Spotify: ${nowPlaying.trackTitle}${nowPlaying.artistName ? ` — ${nowPlaying.artistName}` : ''}`
+                      : status.label ?? 'System audio'
+                    : `${fmt(time.current)} / ${fmt(time.duration)}`}
+                </p>
+              </div>
+
+              <div className="hidden md:block">
+                <SignalReadout />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleRecording}
+                  className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] transition-colors ${
+                    recording
+                      ? 'border-danger/50 text-[#ff9b9e]'
+                      : 'border-border-subtle text-text-secondary hover:border-border-strong hover:text-text-primary'
+                  }`}
+                  aria-pressed={!!recording}
+                >
+                  {recording ? <Square className="h-3.5 w-3.5" /> : <Circle className="h-3.5 w-3.5" />}
+                  {recording ? 'Stop' : 'Record'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engine.clearSource()}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+                  aria-label={status.source === 'capture' ? 'Stop listening' : 'Choose another source'}
+                  title={status.source === 'capture' ? 'Stop listening' : 'Choose another source'}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {status.source === 'file' && (
+              <div className="mt-3 flex items-center gap-3">
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, time.duration)}
+                  step={0.1}
+                  value={time.current}
+                  onChange={(e) => {
+                    engine.seek(Number(e.target.value));
+                    setTime((t) => ({ ...t, current: Number(e.target.value) }));
+                  }}
+                  aria-label="Seek"
+                  className="h-1 flex-1 cursor-pointer accent-[rgb(var(--text-primary))]"
+                />
+                <label className="flex items-center gap-2 text-text-muted">
+                  <Volume2 className="h-4 w-4" aria-hidden />
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={volume}
+                    onChange={(e) => {
+                      setVolume(Number(e.target.value));
+                      engine.setVolume(Number(e.target.value));
+                    }}
+                    aria-label="Volume"
+                    className="h-1 w-20 cursor-pointer accent-[rgb(var(--text-primary))]"
+                  />
+                </label>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Bottom Floating Control Dock (Hidden in Zen Mode) */}
-      {!zenMode && (
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 w-full max-w-2xl px-4 z-30 pointer-events-auto animate-in slide-in-from-bottom-2">
-          <div className="p-4 rounded-2xl bg-surface/90 backdrop-blur-xl border border-border-subtle shadow-2xl space-y-3">
-            {/* Live Spotify Playback & System Audio Reactivity Banner (Part 6) */}
-            <div className="p-3 rounded-xl bg-surface-raised/80 border border-border-subtle/80 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {spotifyPlayback?.albumArtUrl ? (
-                    <img
-                      src={spotifyPlayback.albumArtUrl}
-                      alt={spotifyPlayback.albumName || 'Album Art'}
-                      className="w-9 h-9 rounded-lg object-cover border border-border-subtle flex-shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-lg bg-[#1DB954]/15 border border-[#1DB954]/30 flex items-center justify-center flex-shrink-0">
-                      <Music className="w-4 h-4 text-[#1DB954]" />
-                    </div>
-                  )}
-
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface border border-border-subtle flex items-center gap-1">
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isCapturingLiveAudio
-                              ? 'bg-[#1DB954] animate-pulse'
-                              : spotifyPlayback?.isPlaying
-                              ? 'bg-accent-cyan'
-                              : 'bg-text-muted'
-                          }`}
-                        />
-                        {isCapturingLiveAudio
-                          ? 'Audio-Reactive Active'
-                          : spotifyPlayback?.isPlaying
-                          ? 'Spotify Playing'
-                          : 'Spotify Idle'}
-                      </span>
-
-                      {spotifyPlayback?.deviceName && (
-                        <span className="text-[10px] text-text-muted font-mono truncate hidden sm:inline">
-                          via {spotifyPlayback.deviceName}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-xs font-semibold text-text-primary truncate mt-0.5">
-                      {spotifyPlayback?.trackTitle || 'No active track playing on Spotify'}
-                    </p>
-                    {spotifyPlayback?.artistName && (
-                      <p className="text-[10px] text-text-muted truncate">{spotifyPlayback.artistName}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  {isCapturingLiveAudio ? (
-                    <button
-                      type="button"
-                      onClick={handleStopLiveAudioCapture}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/50 text-red-400 text-xs font-mono transition-colors cursor-pointer"
-                    >
-                      <MicOff className="w-3.5 h-3.5" />
-                      <span>Stop Capture</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleStartLiveAudioCapture}
-                      disabled={audioCaptureStatus === 'requesting'}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1DB954] hover:bg-[#1ed760] disabled:opacity-50 text-black font-semibold text-xs font-mono transition-all shadow-[0_0_12px_rgba(29,185,84,0.3)] cursor-pointer"
-                    >
-                      <Mic className="w-3.5 h-3.5" />
-                      <span>{audioCaptureStatus === 'requesting' ? 'Requesting...' : 'Sync Live Audio'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {audioCaptureError && (
-                <div className="flex items-center gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-[11px] text-red-300">
-                  <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />
-                  <span>{audioCaptureError}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Audio Transport Row */}
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                {/* Play / Pause button */}
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  className="w-10 h-10 rounded-full bg-accent-cyan text-background flex items-center justify-center hover:scale-105 transition-transform shadow-[0_0_15px_rgba(100,223,255,0.4)] cursor-pointer"
-                  aria-label={playbackState === 'playing' ? 'Pause audio' : 'Play audio'}
-                >
-                  {playbackState === 'playing' ? (
-                    <Pause className="w-5 h-5 fill-current" />
-                  ) : (
-                    <Play className="w-5 h-5 fill-current ml-0.5" />
-                  )}
-                </button>
-
-                {/* Volume */}
-                <div className="flex items-center gap-2">
+      {/* Settings */}
+      <AnimatePresence>
+        {showSettings && (
+          <motion.div
+            key="settings"
+            role="dialog"
+            aria-label="Visual settings"
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            className="absolute right-3 top-14 z-30 w-[280px] rounded-xl border border-border-subtle bg-surface/95 p-4 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] md:right-4 md:top-16"
+          >
+            <fieldset>
+              <legend className="text-[12px] font-medium text-text-secondary">Palette</legend>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                {(Object.keys(PALETTES) as PrismPalette[]).map((p) => (
                   <button
+                    key={p}
                     type="button"
-                    onClick={handleToggleMute}
-                    className="text-text-muted hover:text-text-primary"
-                  >
-                    {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                  </button>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={isMuted ? 0 : volume}
-                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    className="w-18 accent-accent-cyan h-1 bg-surface-raised rounded cursor-pointer"
-                    aria-label="Audio volume"
-                  />
-                </div>
-              </div>
-
-              {/* Audio Sources: Upload file or Trigger Ambient Synth */}
-              <div className="flex items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="audio/*"
-                  onChange={handleFileSelect}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-raised hover:bg-surface border border-border-subtle text-xs text-text-primary transition-colors cursor-pointer"
-                  title="Select a local MP3, WAV, or AAC file"
-                >
-                  <Upload className="w-3.5 h-3.5 text-accent-cyan" />
-                  <span>Upload Audio</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleStartProceduralSynth}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-raised hover:bg-surface border border-border-subtle text-xs text-text-primary transition-colors cursor-pointer"
-                  title="Generate multi-layer ambient cosmic soundscape via Web Audio API"
-                >
-                  <Music className="w-3.5 h-3.5 text-accent-amber" />
-                  <span>Cosmic Synth</span>
-                </button>
-
-                {tracks.some((t) => Boolean(t.previewUrl)) && (
-                  <select
-                    onChange={(e) => {
-                      const trk = tracks.find((t) => t.id === e.target.value);
-                      if (trk?.previewUrl) {
-                        handleSelectSpotifyTrack(trk.previewUrl, trk.title);
-                      }
-                    }}
-                    defaultValue=""
-                    className="px-2.5 py-1.5 rounded-lg bg-surface-raised border border-accent-cyan/30 text-xs text-accent-cyan font-mono focus:outline-none cursor-pointer max-w-[180px] truncate"
-                    title="Select a real Spotify preview audio stream from your library"
-                  >
-                    <option value="" disabled>Play Spotify Track...</option>
-                    {tracks.filter((t) => Boolean(t.previewUrl)).map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-
-              {/* Fullscreen & Video Recording */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleToggleFullscreen}
-                  className="p-2 rounded-lg bg-surface-raised hover:bg-surface border border-border-subtle text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-                  title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                >
-                  {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                </button>
-
-                {recordingState === 'finished' ? (
-                  <button
-                    type="button"
-                    onClick={handleDownloadVideo}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-cyan text-background text-xs font-semibold hover:bg-accent-cyan/90 transition-all cursor-pointer shadow-[0_0_12px_rgba(100,223,255,0.3)]"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download .webm</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleToggleRecord}
-                    disabled={recordingState === 'processing'}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
-                      recordingState === 'recording'
-                        ? 'bg-red-500/20 border-red-500 text-red-400 animate-pulse'
-                        : 'bg-surface-raised hover:bg-surface border-border-subtle text-text-secondary hover:text-text-primary'
+                    onClick={() => update({ defaultPreset: p })}
+                    aria-pressed={palette === p}
+                    className={`rounded-lg border px-2 py-2 text-[12px] transition-colors ${
+                      palette === p ? 'border-border-strong bg-white/[0.06] text-text-primary' : 'border-border-subtle text-text-secondary hover:text-text-primary'
                     }`}
                   >
-                    <Video className="w-3.5 h-3.5" />
-                    <span>{recordingState === 'recording' ? 'Stop Recording' : 'Record Visual'}</span>
+                    <span
+                      aria-hidden
+                      className="mx-auto mb-1.5 block h-2 w-full rounded-full"
+                      style={{ background: `linear-gradient(90deg, ${PALETTES[p].warm}, ${PALETTES[p].cool})` }}
+                    />
+                    {PALETTES[p].label}
                   </button>
-                )}
+                ))}
               </div>
-            </div>
-
-            {/* Slider Tweaks: Sensitivity & Particle Density */}
-            <div className="pt-2 border-t border-border-subtle/60 flex items-center justify-between text-xs font-mono text-text-muted">
-              <div className="flex items-center gap-3">
-                <span className="flex items-center gap-1 text-[11px]">
-                  <Sliders className="w-3 h-3 text-accent-violet" /> Sensitivity:
+            </fieldset>
+            {(
+              [
+                ['Sensitivity', 'audioSensitivity', 0.5, 2.5, 0.05, 'How strongly the visual reacts to the music.'],
+                ['Motion', 'visualIntensity', 0.4, 1.6, 0.05, 'Streak length and energy.'],
+                ['Density', 'particleDensity', 0.3, 2, 0.05, 'Number of streaks. Lower it if playback stutters.'],
+              ] as const
+            ).map(([label, key, min, max, step, hint]) => (
+              <label key={key} className="mt-4 block">
+                <span className="flex items-baseline justify-between text-[12px]">
+                  <span className="font-medium text-text-secondary">{label}</span>
+                  <span className="font-mono text-text-muted tabular">{(preferences[key] as number).toFixed(2)}×</span>
                 </span>
                 <input
                   type="range"
-                  min="0.5"
-                  max="2.5"
-                  step="0.1"
-                  value={sensitivity}
-                  onChange={(e) => setSensitivity(Number(e.target.value))}
-                  className="w-24 accent-accent-violet h-1 bg-surface-raised rounded cursor-pointer"
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={preferences[key] as number}
+                  onChange={(e) => update({ [key]: Number(e.target.value) } as Partial<typeof preferences>)}
+                  className="mt-1.5 h-1 w-full cursor-pointer accent-[rgb(var(--text-primary))]"
                 />
-                <span className="text-[10px] text-text-secondary">{sensitivity.toFixed(1)}x</span>
-              </div>
+                <span className="mt-1 block text-[11px] text-text-muted">{hint}</span>
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => update({ defaultPreset: 'prism', audioSensitivity: 1.2, visualIntensity: 1, particleDensity: 1 })}
+              className="mt-4 text-[12px] text-text-muted underline-offset-4 hover:text-text-secondary hover:underline"
+            >
+              Reset to defaults
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-              <div className="flex items-center gap-3">
-                <span className="flex items-center gap-1 text-[11px]">
-                  <Sparkles className="w-3 h-3 text-accent-cyan" /> Particles:
-                </span>
-                <input
-                  type="range"
-                  min="0.4"
-                  max="2.0"
-                  step="0.2"
-                  value={particleDensity}
-                  onChange={(e) => setParticleDensity(Number(e.target.value))}
-                  className="w-24 accent-accent-cyan h-1 bg-surface-raised rounded cursor-pointer"
-                />
-                <span className="text-[10px] text-text-secondary">{particleDensity.toFixed(1)}x</span>
-              </div>
-            </div>
-          </div>
+      {dragging && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border border-dashed border-border-strong bg-black/50">
+          <p className="text-[15px] text-text-primary">Drop an audio file to play it</p>
         </div>
       )}
     </div>
