@@ -12,7 +12,7 @@
   /* Ink */
   --text-primary: 243 244 248;
   --text-secondary: 160 166 181;
-  --text-muted: 108 115 133;
+  --text-muted: 128 134 152; /* ≥ 4.5:1 on the field, for small labels */
 
   /* Accents: used sparingly, never as glows on every element */
   --accent-violet: 140 108 255;

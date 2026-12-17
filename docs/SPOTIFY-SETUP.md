@@ -1,43 +1,62 @@
-# Spotify PKCE Integration Guide
+# Connecting Spotify
 
-SONARA includes a production-grade Spotify provider adapter using **Authorization Code Flow with Proof Key for Code Exchange (PKCE)**.
+SONARA uses the Spotify Web API with **Authorization Code + PKCE**, the flow Spotify recommends for apps without a server. There is no client secret anywhere in this project.
 
-## Security Principles
+## 1. Create a Spotify app
 
-1. **Zero Client Secret in Client Bundle**: PKCE creates a dynamic `code_verifier` and SHA-256 `code_challenge` directly in the browser's SubtleCrypto subsystem.
-2. **Minimal Scopes**: Requests only the exact permissions needed to display user library nodes:
-   - `user-read-private`: Fetch display name and profile image.
-   - `user-top-read`: Fetch user's top artists to plot in the universe.
-   - `playlist-read-private`: Discover library track affinities.
-3. **Honest Fallback**: When Spotify credentials are omitted or not configured, SONARA operates in full **Demo Universe** mode with zero broken UI states.
+1. Sign in at the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and choose **Create app**.
+2. Under **Redirect URIs**, add the address SONARA shows in Settings → Spotify. For local development that is
+   `http://127.0.0.1:3000/api/auth/spotify-callback` (use the port you actually run on). Spotify accepts the loopback IP for `http`, not `localhost`.
+3. For a deployment, also add `https://<your-domain>/api/auth/spotify-callback`.
+4. Select **Web API** and save. Copy the **Client ID**.
 
----
+## 2. Give SONARA the Client ID
 
-## Setup Steps
+Either paste it in **Settings → Spotify** (stored in this browser), or put it in `.env.local`:
 
-### 1. Register a Spotify Developer App
-1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
-2. Log in and click **Create App**.
-3. Set the **App Name** (e.g. `SONARA Music Universe`) and **App Description**.
-4. Set the **Redirect URI** to:
-   ```
-   http://127.0.0.1:3001/api/auth/spotify-callback
-   ```
-   *(Note: Spotify requires loopback IP `127.0.0.1`. The string `localhost` is rejected by Spotify's validator).*
-   Click **Add** to add a secondary URI if running on port 3000:
-   ```
-   http://127.0.0.1:3000/api/auth/spotify-callback
-   ```
-5. Select **Web API** under APIs used, accept Spotify's Developer Terms, and click **Save**.
-
-### 2. Configure Environment Variables
-Create `.env.local` in the project root:
-```bash
-NEXT_PUBLIC_SPOTIFY_CLIENT_ID=your_spotify_client_id_here
+```
+NEXT_PUBLIC_SPOTIFY_CLIENT_ID=your_client_id
 ```
 
-### 3. Connect in SONARA
-1. Launch the application with `npm run dev`.
-2. Go to **Settings** > **Data Source**.
-3. Click **Connect Spotify**. You will be redirected to Spotify's authorization consent screen and safely returned to SONARA.
+The Client ID is public by design for PKCE apps.
 
+## 3. Connect
+
+Settings → **Connect Spotify** → approve on Spotify → you return to SONARA, which maps your universe.
+
+## Scopes requested
+
+| Scope | Used for |
+|---|---|
+| `user-read-private` | Your display name on the Settings page |
+| `user-top-read` | Top artists and tracks (medium and long term) |
+| `user-read-recently-played` | Recently played tracks |
+| `playlist-read-private` | Tracks from your first playlists |
+| `user-read-playback-state`, `user-read-currently-playing` | "Spotify is playing …" context in Synesthesia |
+
+SONARA never writes to your account.
+
+## What Spotify does not provide (and SONARA does not fake)
+
+- Track audio, audio features and audio analysis are not available to new apps, so Synesthesia listens to your computer's output (or a file) instead, and TasteDNA never claims sound-based similarity.
+- Related-artists data is not available to new apps. Links come only from shared track credits and shared genres.
+- Play counts are not available. Star size uses Spotify's global popularity, labelled as such.
+- Genre lists can be empty for some artists. They then cluster only through credits, or appear as "Unconnected artists".
+
+## Development-mode limits
+
+A new Spotify app is in development mode: only users you add under **User Management** in the dashboard can sign in, and request rates are limited. SONARA backs off on HTTP 429 using `Retry-After`.
+
+## Security
+
+- The PKCE verifier never leaves the browser. `state` is a random 32-character value; the callback is accepted only if it matches the one saved before the redirect, and both are discarded after one use.
+- Tokens are kept in `localStorage` and refreshed automatically. **Disconnect** removes them; **Delete everything** removes them and all local data.
+
+## Troubleshooting
+
+| Message | Fix |
+|---|---|
+| `INVALID_CLIENT: Invalid redirect URI` | The dashboard Redirect URI must match Settings exactly (scheme, 127.0.0.1, port, path). |
+| "This sign-in did not start here or has expired" | Start again with Connect Spotify, from the same address you will return to. |
+| "Spotify refused the sign-in (400)" | Usually a Client ID or Redirect URI mismatch, or the user is not in User Management. |
+| "Spotify returned no artists" | The account has no listening history yet. Listen for a while, then Sync. |

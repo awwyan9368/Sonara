@@ -49,7 +49,7 @@ export class AudioEngine {
   private wave: Float32Array<ArrayBuffer> | null = null;
   private analyzer: MusicAnalyzer | null = null;
   private lastFrame: MusicFrame = SILENT_FRAME;
-  private lastFrameAt = -1;
+  private analysisTimer: ReturnType<typeof setInterval> | null = null;
 
   private status: EngineStatus = { state: 'idle', source: 'none', label: null };
   private listeners = new Set<(s: EngineStatus) => void>();
@@ -98,7 +98,29 @@ export class AudioEngine {
 
   private setStatus(patch: Partial<EngineStatus>) {
     this.status = { ...this.status, ...patch };
+    // Analysis runs on its own ~60 Hz clock while audio plays, so beat detection
+    // stays accurate even when rendering drops frames on a slow GPU.
+    if (this.status.state === 'playing') this.startAnalysis();
+    else this.stopAnalysis();
     this.listeners.forEach((l) => l(this.status));
+  }
+
+  private startAnalysis() {
+    if (this.analysisTimer) return;
+    this.analysisTimer = setInterval(() => this.analyse(performance.now() / 1000), 1000 / 60);
+  }
+
+  private stopAnalysis() {
+    if (this.analysisTimer) clearInterval(this.analysisTimer);
+    this.analysisTimer = null;
+    this.lastFrame = SILENT_FRAME;
+  }
+
+  private analyse(nowSeconds: number) {
+    if (!this.analyser || !this.freq || !this.wave || !this.analyzer) return;
+    this.analyser.getFloatFrequencyData(this.freq);
+    this.analyser.getFloatTimeDomainData(this.wave);
+    this.lastFrame = this.analyzer.process(this.freq, this.wave, nowSeconds);
   }
 
   // ---------- Local files ----------
@@ -269,19 +291,9 @@ export class AudioEngine {
     if (this.analyzer) this.analyzer.sensitivity = s;
   }
 
-  /** Current musical features. Safe to call many times per frame; analyses once per frame. */
-  frame(nowSeconds: number): MusicFrame {
-    if (!this.analyser || !this.freq || !this.wave || !this.analyzer) return SILENT_FRAME;
-    if (nowSeconds === this.lastFrameAt) return this.lastFrame;
-    this.lastFrameAt = nowSeconds;
-    if (this.status.state !== 'playing') {
-      this.lastFrame = SILENT_FRAME;
-      return SILENT_FRAME;
-    }
-    this.analyser.getFloatFrequencyData(this.freq);
-    this.analyser.getFloatTimeDomainData(this.wave);
-    this.lastFrame = this.analyzer.process(this.freq, this.wave, nowSeconds);
-    return this.lastFrame;
+  /** Current musical features (the latest analysis; analysis runs on its own clock). */
+  frame(_nowSeconds?: number): MusicFrame {
+    return this.status.state === 'playing' ? this.lastFrame : SILENT_FRAME;
   }
 
   /** The most recent analysis, without running a new one (for UI readouts). */

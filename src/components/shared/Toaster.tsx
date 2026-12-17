@@ -30,7 +30,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
   }, [toast.id, toast.tone, dismiss]);
 
   return (
-    <motion.li
+    <motion.div
       layout={!reduce}
       initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10, filter: 'blur(4px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
@@ -54,7 +54,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
       >
         <X className="h-3.5 w-3.5" />
       </button>
-    </motion.li>
+    </motion.div>
   );
 }
 
@@ -62,8 +62,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
 export function Toaster() {
   const toasts = useSonaraStore((s) => s.toasts);
   return (
-    <ol
-      aria-live="polite"
+    <div
       className="pointer-events-none fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-[70] flex flex-col items-stretch gap-2 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[360px] md:bottom-6"
     >
       <AnimatePresence initial={false}>
@@ -71,6 +70,6 @@ export function Toaster() {
           <ToastItem key={t.id} toast={t} />
         ))}
       </AnimatePresence>
-    </ol>
+    </div>
   );
 }

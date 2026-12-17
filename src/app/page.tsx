@@ -12,10 +12,7 @@ import { CosmicLegend } from '@/components/controls/CosmicLegend';
 import { Toaster } from '@/components/shared/Toaster';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { CosmicJourneyPanel } from '@/features/journeys/CosmicJourneyPanel';
-import { TasteDnaView } from '@/features/tastedna/components/TasteDnaView';
-import { SynesthesiaView } from '@/features/synesthesia/components/SynesthesiaView';
-import { LibraryView } from '@/features/library/LibraryView';
-import { SettingsView } from '@/features/settings/SettingsView';
+import { ErrorBoundary } from '@/components/shared/ErrorBoundary';
 import { useUniverseBootstrap, syncSpotifyUniverse } from '@/features/app/useUniverseBootstrap';
 import { useDevHooks } from '@/features/app/useDevHooks';
 import { useSonaraStore } from '@/store/useSonaraStore';
@@ -25,6 +22,18 @@ import type { Artist, Track } from '@/types';
 /** Camera distance multipliers for one zoom step (button or key). */
 const ZOOM_STEP_IN = 0.6;
 const ZOOM_STEP_OUT = 1 / ZOOM_STEP_IN;
+
+// Views load on first visit so the first paint only carries the universe.
+const ViewLoading = () => <div className="h-full w-full" aria-busy="true" />;
+const TasteDnaView = dynamic(() => import('@/features/tastedna/components/TasteDnaView').then((m) => m.TasteDnaView), {
+  loading: ViewLoading,
+});
+const SynesthesiaView = dynamic(() => import('@/features/synesthesia/components/SynesthesiaView').then((m) => m.SynesthesiaView), {
+  ssr: false,
+  loading: ViewLoading,
+});
+const LibraryView = dynamic(() => import('@/features/library/LibraryView').then((m) => m.LibraryView), { loading: ViewLoading });
+const SettingsView = dynamic(() => import('@/features/settings/SettingsView').then((m) => m.SettingsView), { loading: ViewLoading });
 
 // The WebGL canvas only runs in the browser.
 const UniverseCanvas = dynamic(
@@ -137,6 +146,7 @@ export default function SonaraMainPage() {
           <div className="relative h-full w-full">
             {/* Mount after IndexedDB has loaded so the saved camera pose is used at creation. */}
             {universeLoaded && (
+            <ErrorBoundary area="The universe">
             <UniverseCanvas
               active={exploreActive}
               sidePanelOpen={!!selectedArtist || !!selectedTrack || journeyPanelOpen}
@@ -160,6 +170,7 @@ export default function SonaraMainPage() {
                 savePreferences(next).catch((err) => console.warn('Could not save camera:', err));
               }}
             />
+            </ErrorBoundary>
             )}
 
             {showEmptyState && (
@@ -328,6 +339,7 @@ export default function SonaraMainPage() {
         </div>
 
         {activeTab === 'tastedna' && (
+          <ErrorBoundary area="TasteDNA">
           <TasteDnaView
             onFocusClusterInUniverse={(id) => selectCluster(id)}
             onSelectArtist={onSelectArtist}
@@ -336,15 +348,26 @@ export default function SonaraMainPage() {
               selectArtist(path[path.length - 1]);
             }}
           />
+          </ErrorBoundary>
         )}
 
-        {activeTab === 'synesthesia' && <SynesthesiaView onReturnToUniverse={() => setActiveTab('explore')} />}
+        {activeTab === 'synesthesia' && (
+          <ErrorBoundary area="Synesthesia">
+            <SynesthesiaView onReturnToUniverse={() => setActiveTab('explore')} />
+          </ErrorBoundary>
+        )}
 
         {activeTab === 'library' && (
-          <LibraryView onReplayJourney={replayJourney} onSelectArtist={onSelectArtist} onSelectTrack={onSelectTrack} />
+          <ErrorBoundary area="The Library">
+            <LibraryView onReplayJourney={replayJourney} onSelectArtist={onSelectArtist} onSelectTrack={onSelectTrack} />
+          </ErrorBoundary>
         )}
 
-        {activeTab === 'settings' && <SettingsView onOpenLibraryImports={() => setActiveTab('library')} />}
+        {activeTab === 'settings' && (
+          <ErrorBoundary area="Settings">
+            <SettingsView onOpenLibraryImports={() => setActiveTab('library')} />
+          </ErrorBoundary>
+        )}
       </main>
 
       <Toaster />

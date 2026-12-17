@@ -1,50 +1,55 @@
-# Testing & Verification Guide
+# Testing SONARA
 
-## 1. Automated Unit & Integration Tests
-
-The test suite covers:
-- **Graph Traversal & Pathfinding**: BFS shortest paths, Dijkstra optimal affinity routing, handling of disconnected nodes and cycle detection.
-- **Modular Similarity Engine**: Jaccard index on genres, relationship weighting, missing signal normalization, edge score calculation.
-- **TasteDNA Analysis**: Library diversity index calculation (Simpson's reciprocal metric), bridge artist detection across multiple clusters, dominant genre distributions.
-- **Database Backup & Restore Validation**: Schema validation, corrupted payload rejection, version checking.
-
-### Running Tests
+## Commands
 
 ```bash
-npm test
+npm test            # Vitest: unit and component tests (jsdom)
+npm run typecheck   # tsc --noEmit
+npm run lint        # ESLint (next/core-web-vitals + typescript)
+npm run test:e2e    # Playwright end-to-end, with axe accessibility scans
 ```
 
-## 2. Interactive Browser Verification Checklist
+`npm run test:e2e` builds the app into `.next/e2e-build` (so it never disturbs a running dev server), starts it on port 3100 and drives your installed Chrome (`channel: 'chrome'`); no browser is downloaded. Fixtures (a library backup, a malformed file, a 30 s 120 BPM WAV) are generated in the OS temp folder by `tests/e2e/global-setup.ts`.
 
-Verify in your browser at `http://localhost:3000`:
+## Unit and component tests (`tests/`)
 
-1. **SoundGalaxy (3D Universe)**:
-   - Rotate, pan, and zoom via mouse/touch controls.
-   - Click any artist star to open the contextual detail panel.
-   - Click a planet orbiting the star to see track information.
-   - Click a cluster label to center the camera on the cluster.
-   - Press `/` to search and immediately navigate to any artist or track.
-   - Click "Recenter" in the top bar to return camera to origin.
-2. **TasteDNA**:
-   - Inspect cluster cards with accurate percentages and artist counts.
-   - Review Simpson's diversity score.
-   - Click "Navigate Universe to this Cluster" to travel directly to the corresponding 3D region.
-   - Inspect Galactic Bridge Artists and verified discovery suggestions.
-3. **Cosmic Journey**:
-   - Select departure and destination stars.
-   - Observe real-time Dijkstra path traversal across verified edges.
-   - Step through each waypoint and review connection explanations.
-   - Save the journey to the library with a custom title.
-4. **Synesthesia (Audio-Reactive Visuals)**:
-   - Click "Cosmic Synth" to generate rich real-time procedural chords via the Web Audio API.
-   - Toggle through all three presets (*Cosmic Pulse*, *Nebula Flow*, *Stellar Geometry*).
-   - Adjust sensitivity and particle density sliders and observe real-time visual reaction.
-   - Click "Record Visual" to capture canvas video/audio into a `.webm` file and download it.
-5. **Library**:
-   - Verify saved journeys appear with hop counts and timestamps.
-   - Click "Replay Journey" to smoothly animate the path in SoundGalaxy.
-   - Export backup JSON and test importing valid/invalid files.
-6. **Settings & Accessibility**:
-   - Toggle "Reduced Motion" and verify scene disables ambient drift.
-   - Toggle "Alternative 2D Catalog Mode" and verify graceful fallback to the structured 2D topological explorer.
+| Suite | Covers |
+|---|---|
+| `universeLayout` | Deterministic layout, no overlapping galaxies, artists inside their disc, related clusters closer, empty and single-artist libraries, planet orbits |
+| `clustering` | Affinity graph, Louvain separation, determinism, one cluster per artist, recovery of the fixture's hand-made clusters, names from real genres, unconnected artists, empty library |
+| `tastedna` | Simpson index, explicit denominators, shares summing to all artists, effective genres, bridges, discovery only along real edges, fingerprints, one snapshot per library state |
+| `journeyPlanner` | Fewest vs strongest routes, explanations per hop, no invented routes, suggestions in other clusters, stale saved journeys, stable ids |
+| `musicAnalyzer` | Pitch class of a tone and of a low chord, silence, brightness, kick detection, 120 BPM estimate, tempo folding |
+| `importer` | CSV quoting, co-credits → links, name/accent merging, idempotent ids, skipped rows, malformed and oversized files, control characters, unsafe links, apply + export round trip |
+| `spotifyAuth` | Opaque state, state mismatch / no pending sign-in rejected without a network call, verifier used once, PKCE-safe randomness |
+| `spotifyCallback` | Escaping of `error`, no `</script>` break-out, normal code/state |
+| `storageMigration` | v1 → v5 upgrade keeps records, fills preferences, maps retired presets; only `demo` records purged |
+| `selectionHistory` | Back through galaxy → artist → track → overview |
+| `feedback` | Confirm dialog (confirm, Escape, focus on Cancel), toasts |
+| `graph`, `similarity`, `spotifyMapper` | Pathfinding, similarity normalisation, Spotify mapping |
 
+## End-to-end tests (`tests/e2e/app.spec.ts`)
+
+1. Opens without credentials; Connect Spotify leads to Settings with the redirect address. Axe scan.
+2. Imports a library through the Library UI; 7 galaxy labels render; search opens an artist; Escape closes it.
+3. TasteDNA reports the imported counts; cluster selection; "Show in the universe". Axe scan.
+4. Plans a Cosmic Journey from a suggested destination, saves it, reloads, finds and replays it from the Library.
+5. A malformed file is rejected with an error and nothing is imported.
+6. Synesthesia plays a WAV, detects 120 BPM, pauses, and switches palette.
+7. Settings (reduced motion, list view) persist across a reload; list view replaces the canvas. Axe scans.
+8. Export backup downloads a readable SONARA JSON.
+9. Phone viewport: bottom tab bar, no sideways scrolling in TasteDNA, Library, Settings.
+10. OAuth callback escaping and security headers.
+
+Axe checks fail on any serious or critical WCAG 2 A/AA violation.
+
+## Manual checks still needed
+
+These need a person, real hardware or a real account:
+
+- **Spotify sign-in and sync** with a real account (development-mode user).
+- **Live listening**: Synesthesia → "Listen to what's playing" with Spotify playing; choose Entire screen + Share system audio, or a tab + Share tab audio. Check kicks, snares, hats and tempo react.
+- **Frame rate** on the target laptop (integrated GPU) in Chrome; the in-app browser pane and headless Chrome throttle or software-render, so their numbers are not representative. Headless runs at ~4–5 fps, which is why audio analysis runs on its own clock.
+- **Touch**: pinch-zoom and drag on a phone or tablet.
+- **Screen reader** pass (NVDA/VoiceOver) over navigation, search, panels and the Library.
+- **Recording** in Firefox and Safari (codec availability differs).

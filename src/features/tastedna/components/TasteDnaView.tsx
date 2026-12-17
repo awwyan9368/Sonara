@@ -260,17 +260,17 @@ export function TasteDnaView({ onFocusClusterInUniverse, onSelectArtist, onFollo
                   Your <Num>{d.genreTags}</Num> genre tags across <Num>{d.distinctGenres}</Num> distinct genres are spread like{' '}
                   <span className="font-display text-[28px] italic text-text-primary">{d.effectiveGenres}</span> equally common genres.
                 </p>
-                <dl className="mt-5 divide-y divide-border-subtle border-y border-border-subtle text-[13px]">
+                <dl className="mt-5 border-t border-border-subtle text-[13px]">
                   <div className="flex items-baseline justify-between gap-4 py-2.5">
                     <dt className="text-text-secondary">Simpson diversity index</dt>
                     <dd className="font-mono text-text-primary tabular">{d.simpson.toFixed(3)}</dd>
                   </div>
-                  <div className="py-2.5 text-[12px] leading-relaxed text-text-muted">
-                    The chance that two genre tags picked at random from your library are different genres. 0 means every artist
-                    shares one genre; closer to 1 means genres are spread evenly. The “equally common genres” figure is its inverse
-                    form, 1 / Σp², where p is each genre’s share of all tags.
-                  </div>
                 </dl>
+                <p className="py-2.5 text-[12px] leading-relaxed text-text-muted">
+                  The chance that two genre tags picked at random from your library are different genres. 0 means every artist
+                  shares one genre; closer to 1 means genres are spread evenly. The “equally common genres” figure is its inverse
+                  form, 1 / Σp², where p is each genre’s share of all tags.
+                </p>
               </div>
             )}
           </Section>

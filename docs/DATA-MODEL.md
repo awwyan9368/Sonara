@@ -1,116 +1,64 @@
-# SONARA Data Model & Entity Specifications
+# SONARA data model
 
-## 1. Domain Entities
+Types live in `src/types/index.ts`. Everything is stored in IndexedDB (`SonaraDatabase`, Dexie schema v5).
 
-### Artist
-Represents an individual artist or musical project (a Star in SoundGalaxy).
-```typescript
-interface Artist {
-  id: string;               // Stable entity identifier (e.g. "art_lumen_void")
-  name: string;             // Artist display name
-  genres: string[];         // List of classified musical genres
-  artworkUrl?: string;      // Optional licensed or procedural artwork
-  providerId?: string;      // Optional external ID (e.g., Spotify URI)
-  source: 'demo' | 'user' | 'spotify';
-  prominence: number;       // 1-100 calculated library prominence score
-  clusterId?: string;       // Assigned taste cluster ID
-  position?: [number, number, number]; // 3D coordinates in universe
-  bio?: string;             // Architectural provenance or bio
-}
-```
+## Entities
 
-### Track
-Represents a musical composition (an orbiting Planet around an Artist Star).
-```typescript
-interface Track {
-  id: string;
-  title: string;
-  artistIds: string[];
-  albumId?: string;
-  durationMs?: number;
-  previewUrl?: string;
-  source: 'demo' | 'user' | 'spotify';
-  orbitRadius?: number;     // Distance from parent star
-  orbitSpeed?: number;      // Angular velocity
-  planetColor?: string;     // Hex color code
-  planetSize?: number;      // Radius in 3D units
-  hasRings?: boolean;       // Whether to render planetary rings
-}
-```
+| Entity | Key fields | Notes |
+|---|---|---|
+| `Artist` | `id`, `name`, `genres[]`, `source`, `prominence` (0–100), `clusterId?`, `position?`, `externalUrls?` | `prominence` is Spotify's global popularity for Spotify artists, or a share of imported tracks for imports. `clusterId` and `position` are derived on load. |
+| `Track` | `id`, `title`, `artistIds[]` (first = primary), `albumId?`, `durationMs?`, `popularity?`, `hasRings?`, `source` | Planet appearance is derived from the id; nothing claims to describe the sound. |
+| `Album` | `id`, `title`, `artistIds[]`, `releaseYear?`, `source` | |
+| `Relationship` | `id`, `sourceId`, `targetId`, `type`, `score` (0–1), `provenance`, `explanation` | Undirected. `type`: `collaborator`, `genre_kin`, `stylistic_sibling` (and legacy `influence`, `era_contemporary` from older imports). |
+| `TasteCluster` | `id`, `label`, `color`, `memberArtistIds[]`, `metrics`, `algorithmVersion` | Derived by `detectTasteClusters`; `tc_unconnected` holds artists with no links. |
+| `Journey` | `id`, `startArtistId`, `destinationArtistId`, `orderedPath[]`, `relationshipExplanations[]`, `createdAt`, `title?` | `id` is a hash of the route. |
+| `TasteSnapshot` | `id`, `timestamp`, `datasetFingerprint`, `algorithmVersion`, `computedMetrics`, `clusterReferences[]` | One per distinct library state. |
+| `UserPreferences` | quality, bloom, density, labels, camera, reduced motion, list mode, Synesthesia palette (`defaultPreset`), sensitivity, `visualIntensity`, `camera` pose | Stored under id `user_prefs`. |
+| `SavedArtist` | `artistId`, `savedAt` | |
+| `ImportRecord` | `id`, `importedAt`, `fileName`, `format`, counts | |
 
-### Relationship
-Represents a verified artistic or musical link between two artists (a Constellation line).
-```typescript
-interface Relationship {
-  id: string;
-  sourceId: string;
-  targetId: string;
-  type: 'collaborator' | 'genre_kin' | 'influence' | 'era_contemporary' | 'stylistic_sibling';
-  score: number;            // 0.0 to 1.0 confidence / strength
-  provenance: string;       // Verified real-world or historical justification
-  explanation: string;      // Human-readable narrative explanation
-}
-```
+`source` is `spotify` or `user` (imports). Legacy `demo` records are removed at startup.
 
-### TasteCluster
-Represents a harmonic region in the cosmos (a Nebula).
-```typescript
-interface TasteCluster {
-  id: string;
-  label: string;
-  color: string;
-  description: string;
-  memberArtistIds: string[];
-  center: [number, number, number];
-  radius: number;
-  metrics: {
-    avgProminence: number;
-    dominantGenres: string[];
-    artistCount: number;
-    trackCount: number;
-  };
-  algorithmVersion: string;
-}
-```
+## Where relationships come from
 
-### Journey
-Represents a discovered and saved navigational route between two stars.
-```typescript
-interface Journey {
-  id: string;
-  startArtistId: string;
-  destinationArtistId: string;
-  orderedPath: string[];    // Array of artist IDs in traversal order
-  relationshipExplanations: Array<{
-    fromId: string;
-    toId: string;
-    type: RelationshipType;
-    explanation: string;
-  }>;
-  createdAt: string;        // ISO 8601 timestamp
-  title?: string;
-}
-```
+- **Spotify:** artists credited together on a track (`collaborator`, provenance `spotify_track_credits`), and artists whose Spotify genre lists overlap with Jaccard ≥ 0.25 (`genre_kin` / `stylistic_sibling` ≥ 0.45, provenance `shared_spotify_genres`).
+- **Imports:** artists credited together on a track (`collaborator`, provenance `imported_track_credits`), plus any relationships inside a SONARA backup.
 
-## 2. Backup & Export Schema
+Nothing else creates links.
 
-Backups generated via `exportDatabaseBackup()` contain versioning and strict structure:
+## Import formats
+
+Choose a file in Library → Imports (or Settings → Your data). The file is parsed, validated and previewed; nothing is written until you confirm. Limits: 5 MB, 20,000 tracks.
+
+**SONARA backup** (from Export): `{ "app": "SONARA", "data": { artists, tracks, albums, relationships, journeys, … } }`. Records are validated one by one; malformed records, tracks or links pointing at unknown artists, and non-Spotify links are dropped with a note.
+
+**Library JSON**
 ```json
 {
-  "app": "SONARA",
-  "version": "1.0.0",
-  "exportedAt": "2026-10-20T00:00:00.000Z",
-  "data": {
-    "artists": [],
-    "albums": [],
-    "tracks": [],
-    "relationships": [],
-    "clusters": [],
-    "journeys": [],
-    "snapshots": [],
-    "preferences": {}
-  }
+  "tracks": [
+    { "title": "Night Drive", "artists": ["Kaia", "Moro"], "album": "Lights", "genres": ["synthwave"], "durationMs": 225000 }
+  ],
+  "artists": [{ "name": "Kaia", "genres": ["darksynth"] }]
 }
 ```
-Validation ensures no corrupted or unknown records overwrite the database.
+`artist` (a single string) is accepted for `artists`; `duration` may be seconds, milliseconds or `m:ss`.
 
+**CSV**: header row, case-insensitive. Required: `title` (or track, song, name) and `artist` (or artists). Optional: `album`, `genres`, `duration`. Separate several artists or genres with `;`.
+```csv
+title,artist,album,genres,duration
+Night Drive,Kaia; Moro,Lights,synthwave;darksynth,3:45
+```
+
+**Deduplication.** Artists match by name, ignoring case and accents, including artists already in the library (their genres are merged). New ids are hashes: `imp_art_<hash(name)>`, `imp_trk_<hash(title|artists)>`, `imp_alb_<hash(album|first artist)>`, so importing the same file twice writes the same records.
+
+## Schema migrations
+
+| Version | Change |
+|---|---|
+| 1 | Initial tables |
+| 2 | `savedArtists`; fills preference keys added since v1 |
+| 3 | `snapshots.datasetFingerprint` index |
+| 4 | Synesthesia palette replaces retired preset names (→ `prism`), adds `visualIntensity` |
+| 5 | `importHistory` |
+
+Migrations only add or fill; they never delete user records.
