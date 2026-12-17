@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Search, X, Sparkles, Disc, Compass, Music } from 'lucide-react';
-import { Artist, Track, Album, TasteCluster } from '@/types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { Search, X } from 'lucide-react';
+import type { Artist, Track, Album, TasteCluster } from '@/types';
 
 interface GlobalSearchProps {
   artists: Artist[];
@@ -14,237 +15,238 @@ interface GlobalSearchProps {
   onSelectCluster: (clusterId: string) => void;
 }
 
-export function GlobalSearch({
-  artists,
-  tracks,
-  albums,
-  clusters,
-  onSelectArtist,
-  onSelectTrack,
-  onSelectCluster,
-}: GlobalSearchProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+type Result =
+  | { kind: 'Galaxy'; id: string; title: string; detail: string; run: () => void }
+  | { kind: 'Artist' | 'Track' | 'Album' | 'Genre'; id: string; title: string; detail: string; run: () => void };
 
-  // Shortcut listener for Ctrl+K or /
+const GROUP_ORDER: Result['kind'][] = ['Galaxy', 'Artist', 'Track', 'Album', 'Genre'];
+
+function matches(haystack: string | undefined, q: string) {
+  return !!haystack && haystack.toLowerCase().includes(q);
+}
+
+/** Global search over the universe. Opens with "/" or Ctrl/Cmd+K. */
+export function GlobalSearch({ artists, tracks, albums, clusters, onSelectArtist, onSelectTrack, onSelectCluster }: GlobalSearchProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const reduce = useReducedMotion();
+
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey && e.key === 'k') || (e.key === '/' && document.activeElement?.tagName !== 'INPUT')) {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]');
+      if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
         e.preventDefault();
-        setIsOpen((prev) => !prev);
-      } else if (e.key === 'Escape' && isOpen) {
-        setIsOpen(false);
+        setOpen(true);
       }
     };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    } else {
+    if (open) requestAnimationFrame(() => inputRef.current?.focus());
+    else {
       setQuery('');
-      setSelectedIndex(0);
+      setActive(0);
     }
-  }, [isOpen]);
+  }, [open]);
 
-  const q = query.toLowerCase().trim();
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
 
-  const matchedArtists = q
-    ? artists.filter(
-        (a) => (a.name || '').toLowerCase().includes(q) || (a.genres || []).some((g) => g && g.toLowerCase().includes(q))
-      ).slice(0, 5)
-    : [];
+  const results = useMemo<Result[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const artistById = new Map(artists.map((a) => [a.id, a]));
+    const out: Result[] = [];
 
-  const matchedTracks = q
-    ? tracks.filter((t) => (t.title || '').toLowerCase().includes(q)).slice(0, 4)
-    : [];
+    for (const c of clusters.filter((c) => matches(c.label, q)).slice(0, 3)) {
+      out.push({ kind: 'Galaxy', id: c.id, title: c.label, detail: `${c.memberArtistIds.length} artists`, run: () => onSelectCluster(c.id) });
+    }
+    for (const a of artists.filter((a) => matches(a.name, q)).slice(0, 6)) {
+      const cluster = clusters.find((c) => c.id === a.clusterId);
+      out.push({ kind: 'Artist', id: a.id, title: a.name, detail: cluster?.label ?? a.genres.slice(0, 2).join(', '), run: () => onSelectArtist(a) });
+    }
+    for (const t of tracks.filter((t) => matches(t.title, q)).slice(0, 6)) {
+      out.push({ kind: 'Track', id: t.id, title: t.title, detail: artistById.get(t.artistIds[0])?.name ?? '', run: () => onSelectTrack(t) });
+    }
+    for (const al of albums.filter((al) => matches(al.title, q)).slice(0, 4)) {
+      const artist = artistById.get(al.artistIds[0]);
+      out.push({
+        kind: 'Album',
+        id: al.id,
+        title: al.title,
+        detail: artist?.name ?? '',
+        // Albums are not drawn in the universe; open the album's first track, or its artist.
+        run: () => {
+          const first = tracks.find((t) => t.albumId === al.id);
+          if (first) onSelectTrack(first);
+          else if (artist) onSelectArtist(artist);
+        },
+      });
+    }
+    const genreCounts = new Map<string, Map<string, number>>();
+    for (const a of artists) {
+      for (const g of a.genres) {
+        if (!matches(g, q) || !a.clusterId) continue;
+        const byCluster = genreCounts.get(g) ?? new Map<string, number>();
+        byCluster.set(a.clusterId, (byCluster.get(a.clusterId) ?? 0) + 1);
+        genreCounts.set(g, byCluster);
+      }
+    }
+    for (const [g, byCluster] of [...genreCounts].slice(0, 4)) {
+      // A genre opens the galaxy where it is most represented.
+      const [topCluster, n] = [...byCluster].sort((a, b) => b[1] - a[1])[0];
+      const total = [...byCluster.values()].reduce((s, v) => s + v, 0);
+      const label = clusters.find((c) => c.id === topCluster)?.label ?? '';
+      out.push({ kind: 'Genre', id: g, title: g, detail: `${total} artists, ${n} in ${label}`, run: () => onSelectCluster(topCluster) });
+    }
+    return out.sort((a, b) => GROUP_ORDER.indexOf(a.kind) - GROUP_ORDER.indexOf(b.kind));
+  }, [query, artists, tracks, albums, clusters, onSelectArtist, onSelectTrack, onSelectCluster]);
 
-  const matchedClusters = q
-    ? clusters.filter(
-        (c) => (c.label || '').toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q)
-      ).slice(0, 3)
-    : [];
+  useEffect(() => setActive(0), [query]);
 
-  const totalResults = matchedArtists.length + matchedTracks.length + matchedClusters.length;
+  const choose = (r: Result) => {
+    r.run();
+    setOpen(false);
+  };
+
+  const onInputKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActive((i) => Math.min(results.length - 1, i + 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive((i) => Math.max(0, i - 1));
+    } else if (e.key === 'Enter' && results[active]) {
+      e.preventDefault();
+      choose(results[active]);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+
+  useEffect(() => {
+    document.getElementById(`search-opt-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
   return (
     <>
-      {/* Trigger pill */}
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setIsOpen(true)}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface/75 border border-border-subtle hover:border-accent-cyan/50 text-text-secondary hover:text-text-primary backdrop-blur-md transition-all shadow-sm group"
-        aria-label="Search astronomical catalog"
+        onClick={() => setOpen(true)}
+        className="flex h-9 items-center gap-2 rounded-lg border border-border-subtle bg-surface/80 pl-2.5 pr-2 text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+        aria-label="Search your universe"
+        aria-keyshortcuts="/ Control+K"
       >
-        <Search className="w-3.5 h-3.5 text-accent-cyan group-hover:scale-110 transition-transform" />
-        <span className="text-xs font-mono">Search catalog...</span>
-        <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-raised border border-border-subtle text-text-muted">
-          /
-        </kbd>
+        <Search className="h-4 w-4" />
+        <span className="hidden text-[13px] sm:inline">Search</span>
+        <kbd className="ml-3 hidden rounded border border-border-subtle px-1.5 font-mono text-[10px] text-text-muted sm:inline">/</kbd>
       </button>
 
-      {/* Modal Overlay */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-background/80 backdrop-blur-md animate-in fade-in duration-200"
-          onClick={() => setIsOpen(false)}
-        >
-          <div
-            className="w-full max-w-xl rounded-2xl bg-surface border border-border-subtle shadow-2xl overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            className="fixed inset-0 z-[60] flex items-start justify-center bg-black/55 px-3 pt-[12vh]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) close();
+            }}
           >
-            {/* Search Input Bar */}
-            <div className="flex items-center px-4 py-3.5 border-b border-border-subtle gap-3">
-              <Search className="w-5 h-5 text-accent-cyan shrink-0" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search artists, tracks, genres, clusters..."
-                className="w-full bg-transparent text-text-primary placeholder:text-text-muted text-sm focus:outline-none"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="p-1 rounded text-text-muted hover:text-text-primary"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-              <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface-raised border border-border-subtle text-text-muted">
-                ESC
-              </kbd>
-            </div>
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Search"
+              className="w-full max-w-[560px] overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-[0_24px_64px_-16px_rgba(0,0,0,0.9)]"
+              initial={reduce ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, transition: { duration: 0.12, ease: 'easeIn' } }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            >
+              <div className="flex items-center gap-3 border-b border-border-subtle px-4">
+                <Search className="h-4 w-4 shrink-0 text-text-muted" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  role="combobox"
+                  aria-expanded={results.length > 0}
+                  aria-controls="search-results"
+                  aria-activedescendant={results.length ? `search-opt-${active}` : undefined}
+                  aria-autocomplete="list"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={onInputKey}
+                  placeholder="Artists, tracks, albums, genres, galaxies"
+                  className="h-12 w-full bg-transparent text-[15px] text-text-primary placeholder:text-text-muted focus:outline-none"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      inputRef.current?.focus();
+                    }}
+                    className="rounded p-1 text-text-muted hover:text-text-primary"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
 
-            {/* Results Container */}
-            <div className="max-h-[60vh] overflow-y-auto p-2 space-y-4">
-              {q && totalResults === 0 && (
-                <div className="py-12 text-center text-text-muted text-sm">
-                  No astronomical entities found matching &quot;{query}&quot;.
-                </div>
-              )}
-
-              {!q && (
-                <div className="py-8 text-center text-text-muted text-xs">
-                  Type to explore artists, musical clusters, or tracks in the universe.
-                </div>
-              )}
-
-              {/* Matched Artists */}
-              {matchedArtists.length > 0 && (
-                <div>
-                  <h4 className="px-3 py-1 text-[11px] font-mono uppercase tracking-wider text-text-muted flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-accent-cyan" /> Artists ({matchedArtists.length})
-                  </h4>
-                  <div className="space-y-1">
-                    {matchedArtists.map((artist) => (
-                      <button
-                        type="button"
-                        key={artist.id}
-                        onClick={() => {
-                          onSelectArtist(artist);
-                          setIsOpen(false);
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-surface-raised flex items-center justify-between group transition-colors"
-                      >
-                        <div>
-                          <p className="text-sm font-medium text-text-primary group-hover:text-accent-cyan">
-                            {artist.name}
-                          </p>
-                          <p className="text-xs text-text-muted font-mono">
-                            {artist.genres.slice(0, 3).join(' • ')}
-                          </p>
-                        </div>
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-surface border border-border-subtle text-accent-amber">
-                          {artist.prominence}% Prominence
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Matched Clusters */}
-              {matchedClusters.length > 0 && (
-                <div>
-                  <h4 className="px-3 py-1 text-[11px] font-mono uppercase tracking-wider text-text-muted flex items-center gap-1.5">
-                    <Compass className="w-3.5 h-3.5 text-accent-violet" /> Harmonic Clusters ({matchedClusters.length})
-                  </h4>
-                  <div className="space-y-1">
-                    {matchedClusters.map((cluster) => (
-                      <button
-                        type="button"
-                        key={cluster.id}
-                        onClick={() => {
-                          onSelectCluster(cluster.id);
-                          setIsOpen(false);
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-surface-raised flex items-center gap-3 group transition-colors"
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: cluster.color, boxShadow: `0 0 8px ${cluster.color}` }}
-                        />
-                        <div>
-                          <p className="text-sm font-medium text-text-primary group-hover:text-accent-violet">
-                            {cluster.label}
-                          </p>
-                          <p className="text-xs text-text-muted line-clamp-1">
-                            {cluster.description}
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Matched Tracks */}
-              {matchedTracks.length > 0 && (
-                <div>
-                  <h4 className="px-3 py-1 text-[11px] font-mono uppercase tracking-wider text-text-muted flex items-center gap-1.5">
-                    <Disc className="w-3.5 h-3.5 text-accent-amber" /> Tracks ({matchedTracks.length})
-                  </h4>
-                  <div className="space-y-1">
-                    {matchedTracks.map((track) => (
-                      <button
-                        type="button"
-                        key={track.id}
-                        onClick={() => {
-                          onSelectTrack(track);
-                          setIsOpen(false);
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-surface-raised flex items-center justify-between group transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Music className="w-4 h-4 text-text-muted group-hover:text-accent-amber" />
-                          <p className="text-sm font-medium text-text-primary group-hover:text-accent-amber">
-                            {track.title}
-                          </p>
-                        </div>
-                        {track.durationMs && (
-                          <span className="text-xs font-mono text-text-muted">
-                            {Math.floor(track.durationMs / 60000)}:
-                            {Math.floor((track.durationMs % 60000) / 1000).toString().padStart(2, '0')}
-                          </span>
+              <div className="max-h-[56vh] overflow-y-auto p-1.5">
+                {!query.trim() && (
+                  <p className="px-3 py-6 text-center text-[13px] text-text-muted">
+                    Type a name. Arrow keys move, Enter opens it in the universe.
+                  </p>
+                )}
+                {query.trim() && results.length === 0 && (
+                  <p className="px-3 py-6 text-center text-[13px] text-text-muted">
+                    Nothing in your universe matches “{query.trim()}”.
+                  </p>
+                )}
+                <ul id="search-results" role="listbox" aria-label="Results">
+                  {results.map((r, i) => {
+                    const newGroup = i === 0 || results[i - 1].kind !== r.kind;
+                    return (
+                      <React.Fragment key={`${r.kind}-${r.id}`}>
+                        {newGroup && (
+                          <li role="presentation" className="px-3 pb-1 pt-2.5 text-[11px] font-medium text-text-muted">
+                            {r.kind === 'Galaxy' ? 'Galaxies' : `${r.kind}s`}
+                          </li>
                         )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                        <li
+                          id={`search-opt-${i}`}
+                          role="option"
+                          aria-selected={i === active}
+                          onMouseEnter={() => setActive(i)}
+                          onClick={() => choose(r)}
+                          className={`flex cursor-pointer items-baseline justify-between gap-4 rounded-md px-3 py-2 ${
+                            i === active ? 'bg-white/[0.06]' : ''
+                          }`}
+                        >
+                          <span className="min-w-0 truncate text-[14px] text-text-primary">{r.title}</span>
+                          <span className="shrink-0 truncate text-[12px] text-text-muted">{r.detail}</span>
+                        </li>
+                      </React.Fragment>
+                    );
+                  })}
+                </ul>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }
-

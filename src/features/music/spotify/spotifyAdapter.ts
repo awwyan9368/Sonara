@@ -32,23 +32,19 @@ function getNormalizedOrigin(): string {
   return window.location.origin.replace('localhost', '127.0.0.1');
 }
 
-function toBase64Url(str: string): string {
-  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromBase64Url(b64: string): string {
-  let base64 = b64.replace(/-/g, '+').replace(/_/g, '/');
-  while (base64.length % 4) {
-    base64 += '=';
-  }
-  return atob(base64);
-}
-
-function generateRandomString(length: number): string {
+/** Cryptographically random string from the PKCE unreserved alphabet. */
+export function generateRandomString(length: number): string {
   const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  // 66 symbols: reject bytes ≥ 198 (3 × 66) so every symbol is equally likely.
   let text = '';
-  for (let i = 0; i < length; i++) {
-    text += possible.charAt(Math.floor(Math.random() * possible.length));
+  for (let i = 0; text.length < length; i++) {
+    if (i >= bytes.length) {
+      crypto.getRandomValues(bytes);
+      i = 0;
+    }
+    if (bytes[i] < 198) text += possible[bytes[i] % possible.length];
   }
   return text;
 }
@@ -251,20 +247,11 @@ export class SpotifyAdapter implements IMusicProvider {
     const clientId = this.getClientId()!;
     const verifier = generateRandomString(64);
     const challenge = await generateCodeChallenge(verifier);
-
-    // Pack verifier and clientId into state token to ensure resilience against
-    // browser origin partitions (localhost vs 127.0.0.1) and lost storage across redirects
-    const statePayload = JSON.stringify({
-      v: verifier,
-      c: clientId,
-      s: generateRandomString(12),
-    });
-    const state = 'snr_' + toBase64Url(statePayload);
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('sonara_spotify_verifier', verifier);
-      localStorage.setItem('sonara_spotify_state', state);
-    }
+    // The verifier never leaves this browser; state is an opaque random value that
+    // must come back unchanged (CSRF protection).
+    const state = generateRandomString(32);
+    localStorage.setItem('sonara_spotify_verifier', verifier);
+    localStorage.setItem('sonara_spotify_state', state);
 
     const redirectUri = `${getNormalizedOrigin()}/api/auth/spotify-callback`;
 
@@ -283,37 +270,21 @@ export class SpotifyAdapter implements IMusicProvider {
   }
 
   async handleAuthCallback(code: string, returnedState: string): Promise<boolean> {
-    let verifier = typeof window !== 'undefined' ? localStorage.getItem('sonara_spotify_verifier') : null;
-    let clientId = this.getClientId();
-
-    // Recover verifier and clientId from state payload if available
-    if (returnedState && returnedState.startsWith('snr_')) {
-      try {
-        const raw = fromBase64Url(returnedState.slice(4));
-        const parsed = JSON.parse(raw);
-        if (parsed.v) verifier = parsed.v;
-        if (parsed.c) {
-          clientId = parsed.c;
-          this.setClientId(parsed.c);
-        }
-      } catch (err) {
-        console.warn('Could not unpack state payload:', err);
-      }
-    }
-
+    const verifier = typeof window !== 'undefined' ? localStorage.getItem('sonara_spotify_verifier') : null;
     const savedState = typeof window !== 'undefined' ? localStorage.getItem('sonara_spotify_state') : null;
+    const clientId = this.getClientId();
 
-    // Validate state integrity: if state existed in local storage, it must match
-    if (savedState && returnedState && savedState !== returnedState) {
-      throw new Error('OAuth state mismatch security failure.');
+    // Only accept a callback for a sign-in this browser started, with the exact state it sent.
+    if (!savedState || !returnedState || savedState !== returnedState) {
+      this.clearPendingAuth();
+      throw new Error('This sign-in did not start here or has expired. Press Connect Spotify again.');
     }
-
     if (!verifier) {
-      throw new Error('OAuth verifier is missing. Please initiate connection again.');
+      this.clearPendingAuth();
+      throw new Error('The sign-in could not be completed. Press Connect Spotify again.');
     }
-
     if (!clientId) {
-      throw new Error('Spotify Client ID is missing. Please enter your Client ID in Settings.');
+      throw new Error('Spotify Client ID is missing. Enter it in Settings.');
     }
 
     const redirectUri = `${getNormalizedOrigin()}/api/auth/spotify-callback`;
@@ -332,10 +303,17 @@ export class SpotifyAdapter implements IMusicProvider {
       body: body.toString(),
     });
 
+    // The code and verifier are single-use whatever happens next.
+    this.clearPendingAuth();
     if (!res.ok) {
-      const errText = await res.text();
-      console.error('Spotify token exchange error:', res.status, errText);
-      throw new Error(`Failed to exchange code for token (${res.status}): ${errText}`);
+      let reason = '';
+      try {
+        const err = (await res.json()) as { error_description?: string; error?: string };
+        reason = err.error_description || err.error || '';
+      } catch {
+        // not JSON
+      }
+      throw new Error(`Spotify refused the sign-in (${res.status})${reason ? `: ${reason}` : ''}.`);
     }
 
     const data = await res.json();
@@ -347,11 +325,15 @@ export class SpotifyAdapter implements IMusicProvider {
         localStorage.setItem('sonara_spotify_refresh_token', data.refresh_token);
       }
       localStorage.setItem('sonara_spotify_expires_at', String(expiresAt));
-      localStorage.removeItem('sonara_spotify_verifier');
-      localStorage.removeItem('sonara_spotify_state');
     }
 
     return true;
+  }
+
+  private clearPendingAuth(): void {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem('sonara_spotify_verifier');
+    localStorage.removeItem('sonara_spotify_state');
   }
 
   async disconnect(): Promise<void> {

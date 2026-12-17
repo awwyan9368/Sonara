@@ -1,8 +1,15 @@
 export interface RecorderOptions {
   canvas: HTMLCanvasElement;
-  audioDestination?: GainNode | null;
-  audioContext?: AudioContext | null;
+  /** Audio node to include in the recording (the engine's bus), if any. */
+  audioTap?: { ctx: AudioContext; node: AudioNode } | null;
   fps?: number;
+}
+
+/** First container/codec this browser can record, or null when MediaRecorder is unavailable. */
+export function pickRecordingMime(): string | null {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1,mp4a', 'video/mp4'];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? null;
 }
 
 export type RecorderState = 'idle' | 'recording' | 'processing' | 'finished' | 'error';
@@ -13,6 +20,13 @@ export class SynesthesiaRecorder {
   private state: RecorderState = 'idle';
   private outputBlob: Blob | null = null;
   private outputUrl: string | null = null;
+  private mimeType = 'video/webm';
+  private disconnectTap: (() => void) | null = null;
+
+  /** File extension matching what was recorded. */
+  public getExtension(): string {
+    return this.mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
+  }
 
   public getState(): RecorderState {
     return this.state;
@@ -32,32 +46,25 @@ export class SynesthesiaRecorder {
     try {
       this.cleanupPrevious();
 
-      const { canvas, audioDestination, audioContext, fps = 60 } = options;
+      const { canvas, audioTap, fps = 60 } = options;
       const canvasStream = canvas.captureStream(fps);
-
       let combinedStream = canvasStream;
-
-      // If Web Audio is active, capture audio stream and combine
-      if (audioDestination && audioContext && audioContext.createMediaStreamDestination) {
-        const audioStreamDest = audioContext.createMediaStreamDestination();
-        audioDestination.connect(audioStreamDest);
-        const audioTracks = audioStreamDest.stream.getAudioTracks();
-        if (audioTracks.length > 0) {
-          combinedStream = new MediaStream([
-            ...canvasStream.getVideoTracks(),
-            ...audioTracks,
-          ]);
-        }
+      if (audioTap) {
+        const dest = audioTap.ctx.createMediaStreamDestination();
+        audioTap.node.connect(dest);
+        this.disconnectTap = () => {
+          try {
+            audioTap.node.disconnect(dest);
+          } catch {
+            // already disconnected
+          }
+        };
+        combinedStream = new MediaStream([...canvasStream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
       }
 
-      // Check supported MIME types
-      let mimeType = 'video/webm;codecs=vp9';
-      if (!MediaRecorder.isTypeSupported(mimeType)) {
-        mimeType = 'video/webm;codecs=vp8';
-      }
-      if (!MediaRecorder.isTypeSupported(mimeType)) {
-        mimeType = 'video/webm';
-      }
+      const mimeType = pickRecordingMime();
+      if (!mimeType) throw new Error('This browser cannot record video from a canvas.');
+      this.mimeType = mimeType;
 
       this.recordedChunks = [];
       this.mediaRecorder = new MediaRecorder(combinedStream, {
@@ -82,7 +89,9 @@ export class SynesthesiaRecorder {
       this.mediaRecorder.start(250); // Collect slice every 250ms
       return true;
     } catch (err) {
-      console.error('Failed to initiate canvas recording:', err);
+      console.error('Failed to start recording:', err);
+      this.disconnectTap?.();
+      this.disconnectTap = null;
       this.state = 'error';
       return false;
     }
@@ -99,7 +108,10 @@ export class SynesthesiaRecorder {
 
       this.mediaRecorder.onstop = () => {
         try {
-          const blob = new Blob(this.recordedChunks, { type: 'video/webm' });
+          this.disconnectTap?.();
+          this.disconnectTap = null;
+          const blob = new Blob(this.recordedChunks, { type: this.mimeType.split(';')[0] });
+          if (blob.size === 0) throw new Error('The recording came out empty.');
           this.outputBlob = blob;
           this.outputUrl = URL.createObjectURL(blob);
           this.state = 'finished';

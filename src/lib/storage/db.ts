@@ -10,20 +10,24 @@ import {
   UserPreferences,
   MusicUniverseData,
 } from '@/types';
+import { DEFAULT_PREFERENCES } from './defaults';
 
-export const DEFAULT_PREFERENCES: UserPreferences = {
-  visualQuality: 'high',
-  particleDensity: 1.0,
-  bloomIntensity: 0.7,
-  backgroundMotion: true,
-  cameraSensitivity: 1.0,
-  labelDensity: 'balanced',
-  audioSensitivity: 1.2,
-  defaultPreset: 'cosmic_pulse',
-  reducedMotion: false,
-  explorationMode: '3d',
-  activeProvider: 'spotify',
-};
+export interface SavedArtist {
+  artistId: string;
+  savedAt: string;
+}
+
+export interface ImportRecord {
+  id: string;
+  importedAt: string;
+  fileName: string;
+  format: string;
+  artists: number;
+  tracks: number;
+  journeys: number;
+}
+
+export { DEFAULT_PREFERENCES };
 
 export class SonaraDatabase extends Dexie {
   artists!: Table<Artist, string>;
@@ -34,6 +38,8 @@ export class SonaraDatabase extends Dexie {
   journeys!: Table<Journey, string>;
   snapshots!: Table<TasteSnapshot, string>;
   preferences!: Table<UserPreferences & { id: string }, string>;
+  savedArtists!: Table<SavedArtist, string>;
+  importHistory!: Table<ImportRecord, string>;
 
   constructor() {
     super('SonaraDatabase');
@@ -48,6 +54,43 @@ export class SonaraDatabase extends Dexie {
       journeys: 'id, startArtistId, destinationArtistId, createdAt',
       snapshots: 'id, timestamp',
       preferences: 'id',
+    });
+
+    // Schema version 2: adds saved artists. The upgrade fills preference keys added
+    // since v1 from the defaults; no existing record is dropped.
+    this.version(2)
+      .stores({
+        savedArtists: 'artistId, savedAt',
+      })
+      .upgrade(async (tx) => {
+        const prefs = tx.table('preferences');
+        const current = await prefs.get('user_prefs');
+        if (current) await prefs.put({ ...DEFAULT_PREFERENCES, ...current, id: 'user_prefs' });
+      });
+
+    // Schema version 3: index snapshots by dataset fingerprint (one snapshot per library state).
+    this.version(3).stores({
+      snapshots: 'id, timestamp, datasetFingerprint',
+    });
+
+    // Schema version 4: Synesthesia has one visual with palettes; map retired preset names.
+    this.version(4)
+      .stores({})
+      .upgrade(async (tx) => {
+        const prefs = tx.table('preferences');
+        const current = await prefs.get('user_prefs');
+        if (!current) return;
+        const palettes = ['prism', 'ember', 'glacier'];
+        await prefs.put({
+          ...current,
+          defaultPreset: palettes.includes(current.defaultPreset) ? current.defaultPreset : 'prism',
+          visualIntensity: typeof current.visualIntensity === 'number' ? current.visualIntensity : 1,
+        });
+      });
+
+    // Schema version 5: a record of each import.
+    this.version(5).stores({
+      importHistory: 'id, importedAt',
     });
   }
 }
@@ -85,25 +128,8 @@ export async function purgeDemoData(): Promise<void> {
         'cluster_ambient', 'cluster_techno', 'cluster_jazz'
       ];
       await db.clusters.where('id').anyOf(demoClusterIds).delete();
-
-      // Clean up legacy mock IDs not originating from Spotify integration
-      const allArtists = await db.artists.toArray();
-      const mockArtistIds = allArtists.filter((a) => !a.id.startsWith('spot_art_')).map((a) => a.id);
-      if (mockArtistIds.length > 0) {
-        await db.artists.bulkDelete(mockArtistIds);
-      }
-
-      const allTracks = await db.tracks.toArray();
-      const mockTrackIds = allTracks.filter((t) => !t.id.startsWith('spot_trk_')).map((t) => t.id);
-      if (mockTrackIds.length > 0) {
-        await db.tracks.bulkDelete(mockTrackIds);
-      }
-
-      const allAlbums = await db.albums.toArray();
-      const mockAlbumIds = allAlbums.filter((alb) => !alb.id.startsWith('spot_alb_')).map((alb) => alb.id);
-      if (mockAlbumIds.length > 0) {
-        await db.albums.bulkDelete(mockAlbumIds);
-      }
+      // Only records explicitly marked source === 'demo' are removed: user imports
+      // (source 'user') and Spotify data must survive a reload.
     });
   } catch (e) {
     console.warn('Could not purge demo records:', e);
@@ -142,76 +168,76 @@ export async function clearUserImportedData(): Promise<void> {
   });
 }
 
-/**
- * Export all database state to a JSON structure
- */
+/** Everything stored in this browser, as a SONARA backup JSON string. */
 export async function exportDatabaseBackup(): Promise<string> {
-  const [artists, albums, tracks, relationships, clusters, journeys, snapshots, prefs] = await Promise.all([
+  const [artists, albums, tracks, relationships, journeys, snapshots, prefs, savedArtists, importHistory] = await Promise.all([
     db.artists.toArray(),
     db.albums.toArray(),
     db.tracks.toArray(),
     db.relationships.toArray(),
-    db.clusters.toArray(),
     db.journeys.toArray(),
     db.snapshots.toArray(),
     db.preferences.toArray(),
+    db.savedArtists.toArray(),
+    db.importHistory.toArray(),
   ]);
-
-  const payload = {
-    app: 'SONARA',
-    version: '1.0.0',
-    exportedAt: new Date().toISOString(),
-    data: {
-      artists,
-      albums,
-      tracks,
-      relationships,
-      clusters,
-      journeys,
-      snapshots,
-      preferences: prefs[0] || DEFAULT_PREFERENCES,
+  return JSON.stringify(
+    {
+      app: 'SONARA',
+      version: '2',
+      exportedAt: new Date().toISOString(),
+      data: { artists, albums, tracks, relationships, journeys, snapshots, preferences: prefs[0] ?? DEFAULT_PREFERENCES, savedArtists, importHistory },
     },
-  };
+    null,
+    2
+  );
+}
 
-  return JSON.stringify(payload, null, 2);
+/** Write a reviewed import plan in one transaction and record it in the import history. */
+export async function applyImportPlan(plan: {
+  fileName: string;
+  format: string;
+  data: MusicUniverseData;
+  journeys: Journey[];
+}): Promise<void> {
+  await db.transaction('rw', [db.artists, db.albums, db.tracks, db.relationships, db.journeys, db.importHistory], async () => {
+    if (plan.data.artists.length) await db.artists.bulkPut(plan.data.artists);
+    if (plan.data.albums.length) await db.albums.bulkPut(plan.data.albums);
+    if (plan.data.tracks.length) await db.tracks.bulkPut(plan.data.tracks);
+    if (plan.data.relationships.length) await db.relationships.bulkPut(plan.data.relationships);
+    if (plan.journeys.length) await db.journeys.bulkPut(plan.journeys);
+    await db.importHistory.put({
+      id: `import_${Date.now()}`,
+      importedAt: new Date().toISOString(),
+      fileName: plan.fileName,
+      format: plan.format,
+      artists: plan.data.artists.length,
+      tracks: plan.data.tracks.length,
+      journeys: plan.journeys.length,
+    });
+  });
+}
+
+/** Delete everything SONARA stores in this browser, including journeys and settings. */
+export async function deleteAllLocalData(): Promise<void> {
+  await db.transaction('rw', db.tables, async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+  });
+  await db.preferences.put({ id: 'user_prefs', ...DEFAULT_PREFERENCES });
+}
+
+/** Persist preferences. Storage failures are reported but never block the UI. */
+export async function savePreferences(prefs: UserPreferences): Promise<void> {
+  await db.preferences.put({ id: 'user_prefs', ...prefs });
 }
 
 /**
- * Validate and restore database state from backup JSON
+ * Store a TasteDNA snapshot once per distinct library state. Re-analysing the same
+ * library does not add a duplicate. Returns true when a new snapshot was written.
  */
-export async function importDatabaseBackup(jsonString: string): Promise<{ success: boolean; message: string; recordCount?: number }> {
-  try {
-    const parsed = JSON.parse(jsonString);
-    if (!parsed || parsed.app !== 'SONARA' || !parsed.data) {
-      return { success: false, message: 'Invalid SONARA backup format.' };
-    }
-
-    const { artists, albums, tracks, relationships, clusters, journeys, snapshots, preferences } = parsed.data;
-
-    if (!Array.isArray(artists)) {
-      return { success: false, message: 'Invalid payload: artists array is required.' };
-    }
-
-    await db.transaction('rw', [db.artists, db.albums, db.tracks, db.relationships, db.clusters, db.journeys, db.snapshots, db.preferences], async () => {
-      if (artists.length) await db.artists.bulkPut(artists);
-      if (Array.isArray(albums) && albums.length) await db.albums.bulkPut(albums);
-      if (Array.isArray(tracks) && tracks.length) await db.tracks.bulkPut(tracks);
-      if (Array.isArray(relationships) && relationships.length) await db.relationships.bulkPut(relationships);
-      if (Array.isArray(clusters) && clusters.length) await db.clusters.bulkPut(clusters);
-      if (Array.isArray(journeys) && journeys.length) await db.journeys.bulkPut(journeys);
-      if (Array.isArray(snapshots) && snapshots.length) await db.snapshots.bulkPut(snapshots);
-      if (preferences) await db.preferences.put({ id: 'user_prefs', ...preferences });
-    });
-
-    const totalRecords = (artists?.length || 0) + (tracks?.length || 0) + (journeys?.length || 0);
-    return {
-      success: true,
-      message: `Successfully imported ${totalRecords} items into local universe.`,
-      recordCount: totalRecords,
-    };
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
-    return { success: false, message: `Failed to import JSON: ${errorMsg}` };
-  }
+export async function saveSnapshotIfNew(snapshot: TasteSnapshot): Promise<boolean> {
+  const existing = await db.snapshots.where('datasetFingerprint').equals(snapshot.datasetFingerprint).count().catch(() => 0);
+  if (existing > 0) return false;
+  await db.snapshots.put(snapshot);
+  return true;
 }
-

@@ -165,10 +165,20 @@ export interface UserPreferences {
   cameraSensitivity: number; // 0.5 to 2.0
   labelDensity: 'minimal' | 'balanced' | 'all';
   audioSensitivity: number; // 0.5 to 3.0
-  defaultPreset: 'cosmic_pulse' | 'nebula_flow' | 'stellar_geometry' | 'black_hole_resonance' | 'aurora_dreamscape';
+  /** Synesthesia palette for the Prism Warp visual. */
+  defaultPreset: 'prism' | 'ember' | 'glacier';
+  /** Synesthesia motion intensity, 0.4 to 1.6. */
+  visualIntensity: number;
   reducedMotion: boolean;
   explorationMode: '3d' | 'accessible_list';
   activeProvider: EntitySource;
+  /** Last camera pose in the universe, restored on the next visit. */
+  camera?: CameraPose;
+}
+
+export interface CameraPose {
+  position: [number, number, number];
+  target: [number, number, number];
 }
 
 export interface MusicUniverseData {

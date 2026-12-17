@@ -1,119 +1,61 @@
 'use client';
 
-import React, { Suspense, forwardRef } from 'react';
+import React, { useRef } from 'react';
 import * as THREE from 'three';
-import { Canvas } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
-import { EtherealNebula } from '../presets/EtherealNebula';
-import { SpiralResonance } from '../presets/SpiralResonance';
-import { CosmicLightflow } from '../presets/CosmicLightflow';
-import { Singularity } from '../presets/Singularity';
-import { StellarGeometry } from '../presets/StellarGeometry';
-import { Starfield } from '@/features/universe/scene/Starfield';
+import { Canvas, useFrame } from '@react-three/fiber';
+import { EffectComposer, Bloom, ChromaticAberration, Vignette } from '@react-three/postprocessing';
+import { BlendFunction, type ChromaticAberrationEffect } from 'postprocessing';
+import { AudioEngine } from '../audio/audioEngine';
+import { PrismWarp, type PrismSettings } from './PrismWarp';
 
-export type SynesthesiaPresetType =
-  | 'ethereal_nebula'
-  | 'spiral_resonance'
-  | 'cosmic_lightflow'
-  | 'singularity'
-  | 'stellar_geometry'
-  | 'cosmic_pulse'
-  | 'nebula_flow'
-  | 'black_hole_resonance'
-  | 'aurora_dreamscape';
+type Quality = 'performance' | 'balanced' | 'high' | 'ultra';
 
-interface SynesthesiaCanvasProps {
-  preset: SynesthesiaPresetType;
-  sensitivity: number;
+const DENSITY: Record<Quality, number> = { performance: 0.35, balanced: 0.65, high: 1, ultra: 1.5 };
+const DPR: Record<Quality, [number, number]> = { performance: [1, 1], balanced: [1, 1.5], high: [1, 2], ultra: [1, 2] };
+
+interface SynesthesiaCanvasProps extends Omit<PrismSettings, 'density'> {
+  quality: Quality;
   particleDensity: number;
-  reducedMotion: boolean;
-  quality?: 'performance' | 'balanced' | 'high' | 'ultra';
   onCanvasReady?: (canvas: HTMLCanvasElement) => void;
 }
 
-export const SynesthesiaCanvas = forwardRef<HTMLCanvasElement, SynesthesiaCanvasProps>(
-  function SynesthesiaCanvas(
-    { preset, sensitivity, particleDensity, reducedMotion, quality = 'high', onCanvasReady },
-    ref
-  ) {
-    return (
-      <div className="relative w-full h-full bg-[#05060A] overflow-hidden select-none">
-        <Canvas
-          ref={ref}
-          camera={{ position: [0, 6, 42], fov: 50, near: 0.1, far: 500 }}
-          gl={{
-            preserveDrawingBuffer: true, // Needed for Canvas MediaRecorder capture
-            antialias: quality !== 'performance',
-            powerPreference: 'high-performance',
-          }}
-          onCreated={({ gl }) => {
-            gl.toneMapping = THREE.ACESFilmicToneMapping;
-            gl.toneMappingExposure = 1.08;
-            gl.outputColorSpace = THREE.SRGBColorSpace;
-            if (onCanvasReady) {
-              onCanvasReady(gl.domElement);
-            }
-          }}
-        >
-          <color attach="background" args={['#05060A']} />
-          <ambientLight intensity={0.4} />
-          <pointLight position={[20, 40, 20]} intensity={1.5} color="#64DFFF" />
-          <pointLight position={[-20, -40, -20]} intensity={1.2} color="#8C6CFF" />
+/** Splits colour channels a little more on snares and drops, like light through a prism. */
+function PrismAberration({ reducedMotion }: { reducedMotion: boolean }) {
+  const ref = useRef<ChromaticAberrationEffect>(null);
+  const level = useRef(0);
+  useFrame((state, delta) => {
+    const f = AudioEngine.getInstance().frame(state.clock.elapsedTime);
+    const target = reducedMotion ? 0.3 : 0.25 + f.snare * 0.9 + f.drop * 1.5;
+    level.current += (target - level.current) * (1 - Math.exp(-delta * (target > level.current ? 30 : 6)));
+    const o = 0.0011 * level.current;
+    ref.current?.offset.set(o, o * 0.6);
+  });
+  return <ChromaticAberration ref={ref} blendFunction={BlendFunction.NORMAL} offset={new THREE.Vector2(0.0004, 0.0003)} radialModulation modulationOffset={0.2} />;
+}
 
-          <Suspense fallback={null}>
-            <Starfield count={1200} quality={quality} reducedMotion={reducedMotion} />
-
-            {(preset === 'ethereal_nebula' || preset === 'nebula_flow') && (
-              <EtherealNebula
-                sensitivity={sensitivity}
-                particleDensity={particleDensity}
-                reducedMotion={reducedMotion}
-              />
-            )}
-
-            {(preset === 'spiral_resonance' || preset === 'cosmic_pulse') && (
-              <SpiralResonance
-                sensitivity={sensitivity}
-                particleDensity={particleDensity}
-                reducedMotion={reducedMotion}
-              />
-            )}
-
-            {(preset === 'cosmic_lightflow' || preset === 'aurora_dreamscape') && (
-              <CosmicLightflow
-                sensitivity={sensitivity}
-                particleDensity={particleDensity}
-                reducedMotion={reducedMotion}
-              />
-            )}
-
-            {(preset === 'singularity' || preset === 'black_hole_resonance') && (
-              <Singularity
-                sensitivity={sensitivity}
-                particleDensity={particleDensity}
-                reducedMotion={reducedMotion}
-              />
-            )}
-
-            {preset === 'stellar_geometry' && (
-              <StellarGeometry
-                sensitivity={sensitivity}
-                particleDensity={particleDensity}
-                reducedMotion={reducedMotion}
-              />
-            )}
-
-            <OrbitControls
-              enableDamping
-              dampingFactor={0.06}
-              rotateSpeed={0.5}
-              zoomSpeed={0.7}
-              minDistance={10}
-              maxDistance={140}
-            />
-          </Suspense>
-        </Canvas>
-      </div>
-    );
-  }
-);
+export function SynesthesiaCanvas({ quality, particleDensity, onCanvasReady, ...settings }: SynesthesiaCanvasProps) {
+  const effects = quality !== 'performance';
+  return (
+    <Canvas
+      dpr={DPR[quality]}
+      camera={{ position: [0, 0, 21], fov: 52, near: 0.1, far: 200 }}
+      gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
+      onCreated={({ gl }) => {
+        gl.toneMapping = THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = 1.1;
+        gl.outputColorSpace = THREE.SRGBColorSpace;
+        onCanvasReady?.(gl.domElement);
+      }}
+    >
+      <color attach="background" args={['#030305']} />
+      <PrismWarp {...settings} density={DENSITY[quality] * particleDensity} />
+      {effects ? (
+        <EffectComposer multisampling={0}>
+          <Bloom mipmapBlur intensity={1.6} luminanceThreshold={0.26} luminanceSmoothing={0.3} radius={0.75} />
+          <PrismAberration reducedMotion={settings.reducedMotion} />
+          <Vignette eskil={false} offset={0.28} darkness={0.75} />
+        </EffectComposer>
+      ) : null}
+    </Canvas>
+  );
+}
