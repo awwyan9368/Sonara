@@ -27,17 +27,19 @@ describe('IndexedDB schema migration', () => {
     });
     await v1.open();
     await v1.table('journeys').put({ id: 'j1', startArtistId: 'a', destinationArtistId: 'b', orderedPath: ['a', 'b'], relationshipExplanations: [], createdAt: '2026-01-01' });
-    await v1.table('preferences').put({ id: 'user_prefs', visualQuality: 'performance' });
+    await v1.table('preferences').put({ id: 'user_prefs', visualQuality: 'performance', defaultPreset: 'nebula_flow' });
     v1.close();
 
     const upgraded = new SonaraDatabase();
     await upgraded.open();
-    expect(upgraded.verno).toBe(4);
+    expect(upgraded.verno).toBe(5);
     expect(await upgraded.journeys.get('j1')).toMatchObject({ orderedPath: ['a', 'b'] });
     const prefs = await upgraded.preferences.get('user_prefs');
     expect(prefs?.visualQuality).toBe('performance'); // user value kept
     expect(prefs?.labelDensity).toBe(DEFAULT_PREFERENCES.labelDensity); // new key filled
+    expect(prefs?.defaultPreset).toBe('prism'); // retired preset mapped to the new palette
     expect(await upgraded.savedArtists.count()).toBe(0);
+    expect(await upgraded.importHistory.count()).toBe(0);
     upgraded.close();
   });
 

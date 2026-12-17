@@ -45,6 +45,11 @@ interface SonaraState {
   selectedTrackId: string | null;
   journeyPanelOpen: boolean;
   journeyStartArtistId: string | null;
+  journeyDestArtistId: string | null;
+  /** A saved journey being replayed, shown as it was saved. */
+  journeyReplay: Journey | null;
+  /** Bumped every time the panel is (re)opened, so it starts fresh. */
+  journeyNonce: number;
   activeJourneyPath: string[];
   resetCameraNonce: number;
   zoomRequest: { id: number; factor: number } | null;
@@ -64,7 +69,7 @@ interface SonaraState {
   selectArtist: (artistId: string | null) => void;
   selectCluster: (clusterId: string | null) => void;
   selectTrack: (trackId: string | null) => void;
-  openJourney: (startArtistId?: string | null) => void;
+  openJourney: (startArtistId?: string | null, destArtistId?: string | null) => void;
   closeJourney: () => void;
   setActiveJourneyPath: (path: string[]) => void;
   replayJourney: (journey: Journey) => void;
@@ -112,6 +117,9 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
   selectedTrackId: null,
   journeyPanelOpen: false,
   journeyStartArtistId: null,
+  journeyDestArtistId: null,
+  journeyReplay: null,
+  journeyNonce: 0,
   activeJourneyPath: [],
   resetCameraNonce: 0,
   zoomRequest: null,
@@ -195,21 +203,28 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
     });
   },
 
-  openJourney: (startArtistId) =>
-    set({
+  openJourney: (startArtistId, destArtistId) =>
+    set((s) => ({
       journeyPanelOpen: true,
-      journeyStartArtistId: startArtistId ?? get().selectedArtistId,
+      journeyStartArtistId: startArtistId ?? s.selectedArtistId,
+      journeyDestArtistId: destArtistId ?? null,
+      journeyReplay: null,
+      journeyNonce: s.journeyNonce + 1,
       activeTab: 'explore',
-    }),
+    })),
   closeJourney: () => set({ journeyPanelOpen: false }),
   setActiveJourneyPath: (path) => set({ activeJourneyPath: path }),
   replayJourney: (journey) =>
-    set({
-      activeJourneyPath: journey.orderedPath,
+    set((s) => ({
+      journeyPanelOpen: true,
+      journeyStartArtistId: journey.startArtistId,
+      journeyDestArtistId: journey.destinationArtistId,
+      journeyReplay: journey,
+      journeyNonce: s.journeyNonce + 1,
       selectedArtistId: journey.startArtistId,
       selectedTrackId: null,
       activeTab: 'explore',
-    }),
+    })),
 
   resetCamera: () =>
     set((s) => ({

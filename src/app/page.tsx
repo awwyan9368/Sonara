@@ -51,6 +51,9 @@ export default function SonaraMainPage() {
   const selectTrack = useSonaraStore((s) => s.selectTrack);
   const journeyPanelOpen = useSonaraStore((s) => s.journeyPanelOpen);
   const journeyStartArtistId = useSonaraStore((s) => s.journeyStartArtistId);
+  const journeyDestArtistId = useSonaraStore((s) => s.journeyDestArtistId);
+  const journeyReplay = useSonaraStore((s) => s.journeyReplay);
+  const journeyNonce = useSonaraStore((s) => s.journeyNonce);
   const openJourney = useSonaraStore((s) => s.openJourney);
   const closeJourney = useSonaraStore((s) => s.closeJourney);
   const activeJourneyPath = useSonaraStore((s) => s.activeJourneyPath);
@@ -62,8 +65,6 @@ export default function SonaraMainPage() {
   const resetCamera = useSonaraStore((s) => s.resetCamera);
   const goBack = useSonaraStore((s) => s.goBack);
   const historyLength = useSonaraStore((s) => s.history.length);
-  const setUniverse = useSonaraStore((s) => s.setUniverse);
-  const setSpotifyConnected = useSonaraStore((s) => s.setSpotifyConnected);
 
   const { artists, tracks, albums, relationships, clusters } = universe;
   const [isSyncing, setIsSyncing] = useState(false);
@@ -75,10 +76,6 @@ export default function SonaraMainPage() {
   const selectedTrack = useMemo(
     () => tracks.find((t) => t.id === selectedTrackId) ?? null,
     [tracks, selectedTrackId]
-  );
-  const journeyStartArtist = useMemo(
-    () => artists.find((a) => a.id === journeyStartArtistId) ?? selectedArtist,
-    [artists, journeyStartArtistId, selectedArtist]
   );
 
   const onSelectArtist = (a: Artist) => selectArtist(a.id);
@@ -118,6 +115,7 @@ export default function SonaraMainPage() {
   };
 
   const exploreActive = activeTab === 'explore';
+  const listMode = preferences.explorationMode === 'accessible_list';
   const showEmptyState = universeLoaded && artists.length === 0;
 
   return (
@@ -198,7 +196,7 @@ export default function SonaraMainPage() {
               </div>
             )}
 
-            {artists.length > 0 && (
+            {artists.length > 0 && !listMode && (
               <>
                 <CosmicLegend />
                 <div
@@ -269,6 +267,7 @@ export default function SonaraMainPage() {
                     <Route className="h-4 w-4" />
                     <span className="hidden sm:inline">Journey</span>
                   </button>
+                  {!listMode && (
                   <button
                     type="button"
                     onClick={resetCamera}
@@ -278,6 +277,7 @@ export default function SonaraMainPage() {
                     <Maximize2 className="h-4 w-4" />
                     <span className="hidden sm:inline">Overview</span>
                   </button>
+                  )}
                 </div>
               )}
             </div>
@@ -312,10 +312,12 @@ export default function SonaraMainPage() {
 
             {journeyPanelOpen && (
               <CosmicJourneyPanel
-                key="journey"
-                artists={artists}
-                relationships={relationships}
-                initialStartArtist={journeyStartArtist}
+                key={`journey-${journeyNonce}`}
+                universe={universe}
+                initialStartId={journeyStartArtistId}
+                initialDestId={journeyDestArtistId}
+                replay={journeyReplay}
+                reducedMotion={preferences.reducedMotion}
                 onClose={closeJourney}
                 onNavigateToArtist={onSelectArtist}
                 onUpdateJourneyPath={setActiveJourneyPath}
@@ -339,20 +341,10 @@ export default function SonaraMainPage() {
         {activeTab === 'synesthesia' && <SynesthesiaView onReturnToUniverse={() => setActiveTab('explore')} />}
 
         {activeTab === 'library' && (
-          <LibraryView onReplayJourney={replayJourney} onSelectArtist={onSelectArtist} />
+          <LibraryView onReplayJourney={replayJourney} onSelectArtist={onSelectArtist} onSelectTrack={onSelectTrack} />
         )}
 
-        {activeTab === 'settings' && (
-          <SettingsView
-            preferences={preferences}
-            onUpdatePreferences={setPreferences}
-            onResetCamera={resetCamera}
-            onSyncUniverse={(data) => {
-              setUniverse(data);
-              setSpotifyConnected(true);
-            }}
-          />
-        )}
+        {activeTab === 'settings' && <SettingsView onOpenLibraryImports={() => setActiveTab('library')} />}
       </main>
 
       <Toaster />

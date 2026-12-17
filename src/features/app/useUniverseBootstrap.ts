@@ -93,6 +93,9 @@ export function useUniverseBootstrap() {
         if (prefRecord) {
           const { id: _id, ...prefs } = prefRecord;
           store.setPreferences({ ...store.preferences, ...prefs });
+        } else if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+          // First visit: follow the operating system's reduced-motion setting.
+          store.setPreferences({ ...store.preferences, reducedMotion: true });
         }
 
         if (artists.length > 0) {

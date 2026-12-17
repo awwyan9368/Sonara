@@ -1,8 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Artist, TasteCluster } from '@/types';
-import { Sparkles, Compass, Radio } from 'lucide-react';
+import type { Artist, TasteCluster } from '@/types';
 
 interface UniverseFallbackProps {
   artists: Artist[];
@@ -12,109 +11,58 @@ interface UniverseFallbackProps {
   onSelectCluster: (clusterId: string) => void;
 }
 
-export function UniverseFallback({
-  artists,
-  clusters,
-  selectedArtist,
-  onSelectArtist,
-  onSelectCluster,
-}: UniverseFallbackProps) {
+/**
+ * The universe as lists, for list mode (Settings → Accessibility) or when WebGL is
+ * unavailable. Same clusters and artists, same panels, no 3D.
+ */
+export function UniverseFallback({ artists, clusters, selectedArtist, onSelectArtist }: UniverseFallbackProps) {
+  const byId = new Map(artists.map((a) => [a.id, a]));
   return (
-    <div className="w-full h-full overflow-y-auto p-6 md:p-10 bg-background text-text-primary">
-      <div className="max-w-5xl mx-auto space-y-8">
-        <header className="border-b border-border-subtle pb-6">
-          <div className="flex items-center gap-2 text-accent-cyan mb-2">
-            <Radio className="w-5 h-5 animate-pulse" />
-            <span className="text-xs font-mono uppercase tracking-widest">
-              Astronomical Spectral Index (Accessible Fallback)
-            </span>
-          </div>
-          <h2 className="text-2xl font-bold tracking-tight">SoundGalaxy Direct Catalog</h2>
-          <p className="text-sm text-text-secondary mt-1">
-            Navigable two-dimensional topological catalog for systems without WebGL acceleration or for accessible low-motion exploration.
-          </p>
-        </header>
-
-        {/* Clusters grid */}
-        <section className="space-y-4">
-          <h3 className="text-sm font-mono uppercase tracking-wider text-text-muted flex items-center gap-2">
-            <Compass className="w-4 h-4 text-accent-amber" /> Harmonic Clusters
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {clusters.map((cluster) => {
-              const memberArtists = artists.filter(
-                (a) => a.clusterId === cluster.id || (cluster.memberArtistIds || []).includes(a.id)
-              );
-
-              return (
-                <div
-                  key={cluster.id}
-                  onClick={() => onSelectCluster(cluster.id)}
-                  className="p-4 rounded-xl border border-border-subtle bg-surface hover:bg-surface-raised transition-all cursor-pointer group"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span
-                      className="w-3 h-3 rounded-full"
-                      style={{ backgroundColor: cluster.color, boxShadow: `0 0 10px ${cluster.color}` }}
-                    />
-                    <span className="text-xs font-mono text-text-muted">
-                      {memberArtists.length} Entities
-                    </span>
-                  </div>
-                  <h4 className="font-semibold text-text-primary group-hover:text-accent-cyan transition-colors">
-                    {cluster.label}
-                  </h4>
-                  <p className="text-xs text-text-secondary line-clamp-2 mt-1">
-                    {cluster.description}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Artists list */}
-        <section className="space-y-4">
-          <h3 className="text-sm font-mono uppercase tracking-wider text-text-muted flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-accent-violet" /> Artist Constellation Nodes
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {artists.map((artist) => {
-              const isSelected = selectedArtist?.id === artist.id;
-              return (
-                <button
-                  type="button"
-                  key={artist.id}
-                  onClick={() => onSelectArtist(artist)}
-                  className={`text-left p-3 rounded-lg border transition-all ${
-                    isSelected
-                      ? 'border-accent-cyan bg-accent-cyan/10 shadow-[0_0_12px_rgba(100,223,255,0.3)]'
-                      : 'border-border-subtle bg-surface hover:border-text-secondary/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-sm text-text-primary">{artist.name}</span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-raised text-accent-amber">
-                      {artist.prominence}%
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1 mt-1.5">
-                    {artist.genres.slice(0, 2).map((g) => (
-                      <span
-                        key={g}
-                        className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-surface-raised text-text-muted"
+    <div className="h-full w-full overflow-y-auto bg-background">
+      <div className="mx-auto max-w-[920px] px-5 pb-24 pt-20 md:px-10">
+        <h1 className="font-display text-[34px] leading-none text-text-primary md:text-[44px]">Your universe, as lists</h1>
+        <p className="mt-3 max-w-[60ch] text-[14px] text-text-secondary">
+          {clusters.length} clusters and {artists.length} artists. Choose an artist to see its tracks and connections. Turn the 3D view back on in
+          Settings → Accessibility.
+        </p>
+        <div className="mt-10 space-y-10">
+          {clusters.map((c) => {
+            const members = c.memberArtistIds
+              .map((id) => byId.get(id))
+              .filter((a): a is Artist => !!a)
+              .sort((a, b) => a.name.localeCompare(b.name));
+            return (
+              <section key={c.id} aria-labelledby={`cl-${c.id}`}>
+                <h2 id={`cl-${c.id}`} className="flex items-baseline gap-3 font-display text-[22px] text-text-primary">
+                  <span aria-hidden className="h-2 w-2 shrink-0 translate-y-[-3px] rounded-full" style={{ background: c.color }} />
+                  {c.label}
+                  <span className="font-mono text-[12px] text-text-muted tabular">{members.length}</span>
+                </h2>
+                {c.metrics.dominantGenres.length > 0 && (
+                  <p className="mt-1 text-[13px] text-text-muted">Mostly {c.metrics.dominantGenres.join(', ')}</p>
+                )}
+                <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
+                  {members.map((a) => (
+                    <li key={a.id} className="border-b border-border-subtle">
+                      <button
+                        type="button"
+                        onClick={() => onSelectArtist(a)}
+                        aria-current={selectedArtist?.id === a.id ? 'true' : undefined}
+                        className={`flex w-full items-baseline justify-between gap-3 py-2 text-left text-[14px] transition-colors hover:text-white ${
+                          selectedArtist?.id === a.id ? 'text-text-primary' : 'text-text-secondary'
+                        }`}
                       >
-                        {g}
-                      </span>
-                    ))}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+                        <span className="truncate">{a.name}</span>
+                        <span className="shrink-0 truncate text-[12px] text-text-muted">{a.genres[0] ?? ''}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
 }
-
