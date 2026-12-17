@@ -29,3 +29,13 @@
 *.tsbuildinfo
 next-env.d.ts
 
+CLAUDE.md
+
+# Local Claude Code setup (installed skills, agents, launch config)
+.claude/
+
+# Design reference images (kept locally, not in the repo)
+/Sonara sources/
+
+# Local QA fixture served only in development
+/public/__qa_fixture.json
