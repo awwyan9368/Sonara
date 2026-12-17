@@ -36,7 +36,7 @@ export function GlobalSearch({ artists, tracks, albums, clusters, onSelectArtist
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]');
+      const typing = e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]');
       if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
         e.preventDefault();
         setOpen(true);

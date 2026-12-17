@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowLeft, Maximize2, Route } from 'lucide-react';
+import { ArrowLeft, Maximize2, Minus, Plus, Route } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import { NavRail } from '@/components/navigation/NavRail';
 import { GlobalSearch } from '@/components/controls/GlobalSearch';
@@ -21,6 +21,10 @@ import { useDevHooks } from '@/features/app/useDevHooks';
 import { useSonaraStore } from '@/store/useSonaraStore';
 import { savePreferences } from '@/lib/storage/db';
 import type { Artist, Track } from '@/types';
+
+/** Camera distance multipliers for one zoom step (button or key). */
+const ZOOM_STEP_IN = 0.6;
+const ZOOM_STEP_OUT = 1 / ZOOM_STEP_IN;
 
 // The WebGL canvas only runs in the browser.
 const UniverseCanvas = dynamic(
@@ -53,6 +57,8 @@ export default function SonaraMainPage() {
   const setActiveJourneyPath = useSonaraStore((s) => s.setActiveJourneyPath);
   const replayJourney = useSonaraStore((s) => s.replayJourney);
   const resetCameraNonce = useSonaraStore((s) => s.resetCameraNonce);
+  const zoomRequest = useSonaraStore((s) => s.zoomRequest);
+  const zoomCamera = useSonaraStore((s) => s.zoomCamera);
   const resetCamera = useSonaraStore((s) => s.resetCamera);
   const goBack = useSonaraStore((s) => s.goBack);
   const historyLength = useSonaraStore((s) => s.history.length);
@@ -78,14 +84,25 @@ export default function SonaraMainPage() {
   const onSelectArtist = (a: Artist) => selectArtist(a.id);
   const onSelectTrack = (t: Track) => selectTrack(t.id);
 
-  // Escape closes the topmost universe panel.
+  // Escape closes the topmost universe panel; + and - zoom the camera.
   useEffect(() => {
     if (activeTab !== 'explore') return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      const target = e.target as HTMLElement | null;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('input, textarea, select, [role="dialog"], [role="alertdialog"]')) return;
       const s = useSonaraStore.getState();
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        s.zoomCamera(ZOOM_STEP_IN);
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        s.zoomCamera(ZOOM_STEP_OUT);
+        return;
+      }
+      if (e.key !== 'Escape') return;
       if (s.journeyPanelOpen) s.closeJourney();
       else if (s.selectedTrackId) s.selectTrack(null);
       else if (s.selectedArtistId) s.selectArtist(null);
@@ -135,6 +152,7 @@ export default function SonaraMainPage() {
               activeJourneyPath={activeJourneyPath}
               preferences={preferences}
               resetCameraTrigger={resetCameraNonce}
+              zoomRequest={zoomRequest}
               onSelectArtist={onSelectArtist}
               onSelectCluster={(id) => selectCluster(id)}
               onSelectTrack={onSelectTrack}
@@ -180,7 +198,38 @@ export default function SonaraMainPage() {
               </div>
             )}
 
-            {artists.length > 0 && <CosmicLegend />}
+            {artists.length > 0 && (
+              <>
+                <CosmicLegend />
+                <div
+                  role="group"
+                  aria-label="Zoom"
+                  className="pointer-events-auto absolute bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] left-[4.25rem] z-30 flex overflow-hidden rounded-lg border border-border-subtle bg-surface/80 md:bottom-4 md:left-[4.75rem]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => zoomCamera(ZOOM_STEP_OUT)}
+                    className="flex h-9 w-9 items-center justify-center text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+                    aria-label="Zoom out"
+                    aria-keyshortcuts="-"
+                    title="Zoom out (-)"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <span aria-hidden className="w-px bg-border-subtle" />
+                  <button
+                    type="button"
+                    onClick={() => zoomCamera(ZOOM_STEP_IN)}
+                    className="flex h-9 w-9 items-center justify-center text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+                    aria-label="Zoom in"
+                    aria-keyshortcuts="+"
+                    title="Zoom in (+)"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              </>
+            )}
 
             <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex items-center justify-between gap-2 md:inset-x-4 md:top-4">
               <div className="pointer-events-auto flex items-center gap-2">

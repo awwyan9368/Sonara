@@ -31,8 +31,10 @@ export interface LabelBus {
   anchors: LabelAnchor[];
   elements: Map<string, HTMLElement>;
   sizes: Map<string, { w: number; h: number }>;
+  /** The WebGL canvas, so input that lands on a label can be passed through to the camera. */
+  canvas: HTMLCanvasElement | null;
 }
 
 export function createLabelBus(): LabelBus {
-  return { anchors: [], elements: new Map(), sizes: new Map() };
+  return { anchors: [], elements: new Map(), sizes: new Map(), canvas: null };
 }

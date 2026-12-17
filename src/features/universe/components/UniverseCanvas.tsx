@@ -35,6 +35,8 @@ interface UniverseCanvasProps {
   preferences: UserPreferences;
   resetCameraTrigger: number;
   cancelCameraTrigger?: number;
+  /** Each new request zooms the camera by its factor (<1 in, >1 out). */
+  zoomRequest?: { id: number; factor: number } | null;
   onSelectArtist: (artist: Artist) => void;
   onSelectCluster: (clusterId: string) => void;
   onSelectTrack: (track: Track) => void;
@@ -78,6 +80,7 @@ export function UniverseCanvas({
   preferences,
   resetCameraTrigger,
   cancelCameraTrigger,
+  zoomRequest,
   onSelectArtist,
   onSelectCluster,
   onSelectTrack,
@@ -263,7 +266,11 @@ export function UniverseCanvas({
           dpr={QUALITY_DPR[quality]}
           camera={{ position: preferences.camera?.position ?? home.position, fov: 45, near: 0.1, far: 4000 }}
           gl={{ antialias: quality !== 'performance', alpha: false, powerPreference: 'high-performance' }}
-          onCreated={({ gl }) => {
+          onCreated={(state) => {
+            const { gl } = state;
+            bus.canvas = gl.domElement;
+            // Dev-only handle for browser QA of camera and controls.
+            if (process.env.NODE_ENV === 'development') (window as unknown as { __sonaraR3F?: unknown }).__sonaraR3F = state;
             gl.toneMapping = THREE.ACESFilmicToneMapping;
             gl.toneMappingExposure = 1.0;
             gl.outputColorSpace = THREE.SRGBColorSpace;
@@ -328,6 +335,7 @@ export function UniverseCanvas({
             home={home}
             resetTrigger={resetCameraTrigger}
             cancelTrigger={cancelCameraTrigger}
+            zoomRequest={zoomRequest}
             sensitivity={preferences.cameraSensitivity}
             reducedMotion={preferences.reducedMotion}
             maxDistance={layout.boundsRadius * 4}

@@ -46,6 +46,7 @@ interface SonaraState {
   journeyStartArtistId: string | null;
   activeJourneyPath: string[];
   resetCameraNonce: number;
+  zoomRequest: { id: number; factor: number } | null;
   /** Previous selections, most recent last, for the Back control. */
   history: SelectionSnapshot[];
 
@@ -68,6 +69,7 @@ interface SonaraState {
   replayJourney: (journey: Journey) => void;
   resetCamera: () => void;
   goBack: () => void;
+  zoomCamera: (factor: number) => void;
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: number) => void;
   setConfirmRequest: (req: ConfirmRequest | null) => void;
@@ -111,6 +113,7 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
   journeyStartArtistId: null,
   activeJourneyPath: [],
   resetCameraNonce: 0,
+  zoomRequest: null,
   history: [],
 
   toasts: [],
@@ -166,6 +169,7 @@ export const useSonaraStore = create<SonaraState>((set, get) => ({
       activeTab: 'explore',
     });
   },
+  zoomCamera: (factor) => set((s) => ({ zoomRequest: { id: (s.zoomRequest?.id ?? 0) + 1, factor } })),
   goBack: () => {
     const { history } = get();
     if (history.length === 0) return;

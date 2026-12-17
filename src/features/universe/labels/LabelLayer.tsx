@@ -21,7 +21,32 @@ export function LabelLayer({ bus, anchors, onActivate }: LabelLayerProps) {
   }, [bus, anchors]);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-label="Universe labels">
+    <div
+      className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+      aria-label="Universe labels"
+      // Labels sit over the scene; scrolling on one must still zoom the camera.
+      onWheel={(e) => {
+        const n = e.nativeEvent;
+        bus.canvas?.dispatchEvent(
+          new WheelEvent('wheel', {
+            deltaX: n.deltaX,
+            deltaY: n.deltaY,
+            deltaZ: n.deltaZ,
+            deltaMode: n.deltaMode,
+            clientX: n.clientX,
+            clientY: n.clientY,
+            screenX: n.screenX,
+            screenY: n.screenY,
+            ctrlKey: n.ctrlKey,
+            shiftKey: n.shiftKey,
+            altKey: n.altKey,
+            metaKey: n.metaKey,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      }}
+    >
       {anchors.map((a) => (
         <button
           key={a.id}
